@@ -9,7 +9,8 @@
     "packages/sdk",
     "database",
     "monitor",
-    "backend"
+    "backend",
+    "portal"
   ],
   "engines": {
     "node": ">=22.13.0"
@@ -26,6 +27,11 @@
     "monitor:test": "npm run test --workspace @record-seal/monitor",
     "api": "npm run api --workspace @record-seal/backend",
     "api:check": "npm run check --workspace @record-seal/backend",
-    "api:test": "npm run test --workspace @record-seal/backend"
+    "api:test": "npm run test --workspace @record-seal/backend",
+    "portal": "npm run portal --workspace @record-seal/portal",
+    "portal:check": "npm run check --workspace @record-seal/portal",
+    "portal:build": "npm run build --workspace @record-seal/portal",
+    "e2e:e01": "npm run e2e:e01 --workspace @record-seal/portal",
+    "e2e:e02": "npm run e2e:e02 --workspace @record-seal/portal"
   }
 }

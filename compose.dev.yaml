@@ -6,6 +6,7 @@
 # P4-a: postgres 서비스 추가 (계획서 §7 서비스명, §9 포트 미노출).
 # P4-b: monitor 서비스 추가 — 읽기 전용 이벤트 수집 루프 (계획서 §5.1/§7).
 # P4-c: backend(Read API) 서비스 추가 — 읽기 전용 조회 API (계획서 §5.2/§5.3).
+# P5: portal(감사 포털) 서비스 추가 — React + Vite dev 서버 (계획서 §5.2/§6).
 #       nginx 서비스는 이후 단계(P7)에서 추가한다.
 
 services:
@@ -84,6 +85,40 @@ services:
       timeout: 5s
       retries: 6
       start_period: 5s
+
+  portal:
+    # P5 — React + Vite 감사 포털. monitor/backend과 동일한 개발 이미지를 재사용한다 (빌드 캐시 공유).
+    # Vite dev 서버는 컨테이너 내에서 0.0.0.0으로 바인드하고, 호스트 노출은 127.0.0.1:5173으로 한정한다 (D-038 계승).
+    # same-origin 전략 (D-045): /api·/health는 Vite 프록시가 컨테이너 네트워크의 backend로 전달 → CORS 불필요.
+    build:
+      context: .
+      dockerfile: blockchain/Dockerfile
+    image: record-seal-hardhat
+    command: npx vite --host
+    working_dir: /app/portal
+    volumes:
+      # 다른 서비스와 동일한 마운트 구성 (소스 bind mount, node_modules named volume)
+      - ./:/app
+      - node_modules:/app/node_modules
+    init: true
+    environment:
+      # Vite 프록시 대상 — /api·/health → 컨테이너 네트워크의 backend (vite.config.ts 참조)
+      RS_PROXY_TARGET: http://backend:3000
+      # 데모 지갑 mnemonic 주입 — Hardhat 공개 기본 mnemonic (로컬 전용, 실제 자산 없음).
+      # portal은 chainId 31337에서만 데모 지갑 모드를 활성화한다 (src/chainGuard.ts).
+      # 실제 개인키/mnemonic은 어떤 경우에도 이 파일에 두지 않는다.
+      VITE_DEMO_MNEMONIC: "test test test test test test test test test test test junk"
+      # 브라우저(호스트)에서 접근하는 RPC — 호스트 노출 포트 기준
+      VITE_RPC_URL: http://127.0.0.1:8545
+    ports:
+      # 감사 포털 — 호스트 127.0.0.1:5173 한정 (dev). 외부 노출 금지 (D-038).
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      backend:
+        condition: service_healthy
+      hardhat:
+        condition: service_started
+    restart: unless-stopped
 
   postgres:
     image: postgres:16-alpine

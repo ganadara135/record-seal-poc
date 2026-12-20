@@ -441,8 +441,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return { checkpoints, outbox, recentDeliveries };
   });
 
-  // 이벤트 목록 (JSON 폴링) — SSE(/api/v1/events 스트림)는 P5에서 추가 (D-032).
-  // Portal은 이 엔드포인트를 폴링하거나 P5 SSE로 전환한다.
+  // 이벤트 목록 (JSON) — 초기 로드와 폴링 폴백용. 라이브 스트림은 아래
+  // /api/v1/events/stream SSE가 1차 경로다 (P5, D-032).
   app.get("/api/v1/events", async (req) => {
     const query = req.query as Record<string, unknown>;
     let chainId: string | null = null;
@@ -500,6 +500,78 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       limit,
       offset,
     };
+  });
+
+  // -------------------------------------------------------------------------
+  // SSE — 이벤트 라이브 스트림 (P5, D-032)
+  // -------------------------------------------------------------------------
+
+  // Server-Sent Events: 1초 주기 SELECT 폴링으로 신규 events 행을 push하고,
+  // 15초마다 하트비트 코멘트(": ping")로 프록시/브라우저 연결을 유지한다.
+  // 읽기 전용 경계 유지 — 이 핸들러가 실행하는 SQL은 SELECT뿐이다.
+  // 장시간 연결 1건은 onRequest 훅에서 일반 요청으로 1회 카운트된다 (rate limit 면제 없음).
+  // 스트림 유실 시 복구는/rest 엔드포인트 폴링이 담당한다 (오프체인 인덱스는 복구 가능 — 계획서 §5).
+  app.get("/api/v1/events/stream", async (req, reply) => {
+    reply.hijack();
+    const raw = reply.raw;
+    raw.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      // 리버스 프록시(dev: Vite)의 응답 버퍼링 비활성화 — 청크 즉시 전달
+      "X-Accel-Buffering": "no",
+    });
+    // EventSource 재연결 hint (3초)
+    raw.write("retry: 3000\n\n");
+
+    // 스트림은 연결 시점 이후의 이벤트만 보낸다 — 초기 이력은 REST /api/v1/events가 담당.
+    let lastId = 0n;
+    try {
+      const res = await pool.query("SELECT coalesce(max(id), 0)::text AS max_id FROM events");
+      lastId = BigInt(String(res.rows[0].max_id));
+    } catch (err) {
+      logWarn(`SSE 초기 지점 조회 실패 — 0부터 시작: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    raw.write(`event: ready\ndata: ${JSON.stringify({ lastEventId: String(lastId) })}\n\n`);
+
+    let closed = false;
+    const pollTimer = setInterval(() => {
+      if (closed) return;
+      void (async () => {
+        try {
+          const res = await pool.query(
+            `SELECT id, chain_id, contract_address, event_name, block_number, block_hash, tx_hash,
+                    log_index, args, indexed_at
+               FROM events
+              WHERE id > $1
+              ORDER BY id ASC
+              LIMIT 200`,
+            [String(lastId)],
+          );
+          if (closed) return;
+          for (const row of res.rows) {
+            lastId = BigInt(String(row.id));
+            raw.write(`event: event\ndata: ${JSON.stringify(mapEventRow(row))}\n\n`);
+          }
+        } catch (err) {
+          // DB 장애는 로그만 남긴다 — 연결을 유지하고 다음 tick에 재시도
+          logWarn(`SSE 폴링 실패: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      })();
+    }, 1_000);
+
+    // heartbeat — SSE 코멘트 라인은 EventSource 메시지가 아니므로 클라이언트를 흔들지 않는다
+    const heartbeatTimer = setInterval(() => {
+      if (!closed) raw.write(": ping\n\n");
+    }, 15_000);
+
+    // 클라이언트 disconnect 정리 — 타이머 해제와 소스 종료 (연결 누수 방지)
+    req.raw.on("close", () => {
+      closed = true;
+      clearInterval(pollTimer);
+      clearInterval(heartbeatTimer);
+      raw.end();
+    });
   });
 
   return app;

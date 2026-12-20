@@ -1,0 +1,534 @@
+// Record Seal Portal — Interactive Demo (P5, 계획서 §6)
+//
+// 로컬 Hardhat 체인(31337)에서 전체 라이프사이클을 안내형으로 진행한다:
+//   요청 생성 → Monitor 인덱싱 대기 → 감사 확인(ACK) → 검토시간 카운트다운 → 실행 → 영수증.
+//
+// SIMULATION 배지: 이 화면의 모든 동작은 로컬 테스트 체인의 테스트 ETH 대상이다.
+// 실제 자산/메인넷이 아니며, 데모 지갑은 Hardhat 공개 기본 mnemonic 파생 계정이다.
+// 쓰기 경로는 다른 화면과 동일한 체인 가드(guardWriteChain)를 통과한다 (E02).
+
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import type { Hash } from "viem";
+import { acknowledgeRequest, createTransferRequest, describeError, executeRequest, type TxResult } from "../actions.ts";
+import { api, type DetailResponse } from "../api.ts";
+import { DEMO_ROLES, REGISTRY_ADDRESS, REASON_NAMES, VAULT_ADDRESS, localChain, registryAbi, vaultAbi } from "../chain.ts";
+import { WrongChainError } from "../chainGuard.ts";
+import { ethToWei, formatCountdown, nowUnix, shortenAddress, shortenHash, weiToEth } from "../format.ts";
+import { navigate } from "../router.ts";
+import { deriveDemoAccount, isDemoEnabled } from "../wallet.ts";
+import { useWallet } from "../walletContext.tsx";
+
+const POLL_MS = 3_000; // 데모는 즉각 반영이 중요 — 3초 주기로 온체인/API 갱신
+const DEFAULT_AMOUNT_ETH = "0.001";
+const DEFAULT_VALIDITY = 600;
+const FUND_AMOUNT_ETH = "0.01";
+
+type Phase = "create" | "indexing" | "ack" | "review" | "execute" | "done" | "vetoed" | "unknown";
+const PHASE_ORDER: Phase[] = ["create", "indexing", "ack", "review", "execute", "done"];
+
+export default function Demo() {
+  const wallet = useWallet();
+
+  const [actAs, setActAs] = useState(2); // 데모 기본 역할: Requester (account index 2)
+  const [amountEth, setAmountEth] = useState(DEFAULT_AMOUNT_ETH);
+  const [validity, setValidity] = useState(DEFAULT_VALIDITY);
+  // 수취인 기본값 = Recipient 역할 계정 (index 3, 데모 지갑일 때만)
+  const [recipient, setRecipient] = useState(() => (isDemoEnabled() ? deriveDemoAccount(3).address : ""));
+
+  const [requestId, setRequestId] = useState<Hash | null>(null);
+  const [detail, setDetail] = useState<DetailResponse | null>(null);
+  const [indexed, setIndexed] = useState(false);
+  const [onchain, setOnchain] = useState<{ status: number; canExec: boolean; reason: number; ackAt: bigint } | null>(null);
+  const [policy, setPolicy] = useState<{ reviewDelay: bigint; maxValidity: bigint } | null>(null);
+  const [vaultBalance, setVaultBalance] = useState<bigint | null>(null);
+
+  const [createTx, setCreateTx] = useState<TxResult | null>(null);
+  const [ackTx, setAckTx] = useState<TxResult | null>(null);
+  const [execTx, setExecTx] = useState<TxResult | null>(null);
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [wrongNetwork, setWrongNetwork] = useState(false);
+
+  const demoMode = wallet.mode === "demo";
+  const signingAccount = wallet.account;
+  const signingClient = wallet.walletClient;
+
+  // 정책 파라미터 1회 조회 (검토시간 카운트다운·유효기간 범위 표시)
+  useEffect(() => {
+    let stopped = false;
+    const load = async (): Promise<void> => {
+      try {
+        const [reviewDelay, maxValidity] = await Promise.all([
+          wallet.publicClient.readContract({ address: REGISTRY_ADDRESS, abi: registryAbi, functionName: "reviewDelay" }),
+          wallet.publicClient.readContract({ address: REGISTRY_ADDRESS, abi: registryAbi, functionName: "maxValidity" }),
+        ]);
+        if (!stopped) setPolicy({ reviewDelay: reviewDelay as bigint, maxValidity: maxValidity as bigint });
+      } catch {
+        /* 정책 조회 실패는 카운트다운만 사라짐 */
+      }
+    };
+    void load();
+    return () => {
+      stopped = true;
+    };
+  }, [wallet.publicClient]);
+
+  const refresh = useCallback(async (): Promise<void> => {
+    if (requestId === null) return;
+    try {
+      const d = await api.request(requestId);
+      setDetail(d);
+      setIndexed(true);
+    } catch {
+      setIndexed(false); // 아직 Monitor 미인덱싱 (404)
+    }
+    try {
+      const [rec, can] = await Promise.all([
+        wallet.publicClient.readContract({ address: REGISTRY_ADDRESS, abi: registryAbi, functionName: "getRequest", args: [requestId] }),
+        wallet.publicClient.readContract({ address: REGISTRY_ADDRESS, abi: registryAbi, functionName: "canExecute", args: [requestId] }),
+      ]);
+      const r = rec as { status: number; ackAt: bigint };
+      const [canExec, reason] = can as [boolean, number];
+      setOnchain({ status: r.status, canExec, reason, ackAt: r.ackAt });
+    } catch {
+      setOnchain(null);
+    }
+    try {
+      setVaultBalance(await wallet.publicClient.getBalance({ address: VAULT_ADDRESS }));
+    } catch {
+      /* 잔고 조회 실패는 표시만 생략 */
+    }
+  }, [requestId, wallet.publicClient]);
+
+  // 데모 진행 중 3초 폴링
+  useEffect(() => {
+    if (requestId === null) return;
+    void refresh();
+    const id = setInterval(() => void refresh(), POLL_MS);
+    return () => clearInterval(id);
+  }, [requestId, refresh]);
+
+  const phase: Phase =
+    requestId === null
+      ? "create"
+      : !indexed
+        ? "indexing"
+        : onchain === null
+          ? "unknown"
+          : onchain.status === 3
+            ? "done"
+            : onchain.status === 2
+              ? "vetoed"
+              : onchain.canExec
+                ? "execute"
+                : onchain.status === 1
+                  ? "review"
+                  : "ack";
+
+  const currentIdx = PHASE_ORDER.indexOf(phase);
+
+  function handleError(err: unknown): void {
+    if (err instanceof WrongChainError) {
+      setWrongNetwork(true);
+      setError(err.message);
+    } else {
+      setError(describeError(err));
+    }
+  }
+
+  async function createRequest(): Promise<void> {
+    if (signingAccount === null || signingClient === null) return;
+    setError(null);
+    setWrongNetwork(false);
+    const wei = ethToWei(amountEth);
+    if (wei === null || wei <= 0n) {
+      setError("Enter a positive ETH amount (up to 18 decimals).");
+      return;
+    }
+    if (!/^0x[0-9a-fA-F]{40}$/.test(recipient)) {
+      setError("Recipient must be a 0x + 40 hex address.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await createTransferRequest(wallet.publicClient, signingClient, signingAccount, {
+        recipient: recipient as `0x${string}`,
+        amountWei: wei,
+        validitySec: validity,
+      });
+      setCreateTx(res);
+      setRequestId(res.requestId);
+      await refresh();
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function fundVault(): Promise<void> {
+    if (signingAccount === null || signingClient === null) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const hash = await signingClient.writeContract({
+        chain: localChain,
+        address: VAULT_ADDRESS,
+        abi: vaultAbi,
+        functionName: "deposit",
+        value: ethToWei(FUND_AMOUNT_ETH) ?? 0n,
+        account: signingAccount,
+      });
+      await wallet.publicClient.waitForTransactionReceipt({ hash });
+      await refresh();
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function ack(): Promise<void> {
+    if (signingAccount === null || signingClient === null || requestId === null) return;
+    setError(null);
+    setWrongNetwork(false);
+    setBusy(true);
+    try {
+      setAckTx(await acknowledgeRequest(wallet.publicClient, signingClient, signingAccount, requestId));
+      await refresh();
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function execute(): Promise<void> {
+    if (signingAccount === null || signingClient === null || requestId === null) return;
+    setError(null);
+    setWrongNetwork(false);
+    setBusy(true);
+    try {
+      setExecTx(await executeRequest(wallet.publicClient, signingClient, signingAccount, requestId));
+      await refresh();
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startOver(): void {
+    setRequestId(null);
+    setDetail(null);
+    setIndexed(false);
+    setOnchain(null);
+    setCreateTx(null);
+    setAckTx(null);
+    setExecTx(null);
+    setError(null);
+    setWrongNetwork(false);
+  }
+
+  function changeActAs(index: number): void {
+    setActAs(index);
+    if (demoMode) {
+      void wallet.connectDemo(index).catch(() => {
+        /* 오류는 헤더 배너에 표시 */
+      });
+    }
+  }
+
+  // 검토시간 카운트다운
+  let reviewRemaining: number | null = null;
+  if (onchain !== null && onchain.status === 1 && onchain.ackAt > 0n && policy !== null) {
+    reviewRemaining = Number(onchain.ackAt) + Number(policy.reviewDelay) - nowUnix();
+  }
+
+  const recipientLabel = DEMO_ROLES.find((r) => r.index === 3)?.label ?? "Recipient";
+
+  return (
+    <div>
+      <div className="panel" style={{ borderColor: "rgba(245, 185, 66, 0.5)" }}>
+        <div className="btn-row">
+          <span className="simulation-badge">Simulation</span>
+          <strong>Interactive demo — full lifecycle on the local Hardhat chain</strong>
+        </div>
+        <p className="muted small" style={{ marginBottom: 0 }}>
+          Everything here runs against chain 31337 with test ETH only — no real value, no mainnet. The demo wallet uses
+          the public Hardhat development mnemonic. Writes go through the same wallet-signing path and chain guard as
+          the production-style screens: on-chain state is authoritative, the portal only reads and submits.
+        </p>
+      </div>
+
+      {signingAccount === null && (
+        <div className="panel">
+          <h2>Connect to begin</h2>
+          {isDemoEnabled() ? (
+            <div className="btn-row">
+              <button
+                className="btn-primary"
+                disabled={wallet.busy}
+                onClick={() => {
+                  setActAs(2);
+                  void wallet.connectDemo(2).catch(() => {
+                    /* 오류는 헤더 배너에 표시 */
+                  });
+                }}
+              >
+                {wallet.busy ? "Connecting…" : "Start with demo wallet (Requester)"}
+              </button>
+              <span className="muted small">or connect an injected wallet / pick a demo role in the header.</span>
+            </div>
+          ) : (
+            <p className="muted">
+              No demo wallet configured (VITE_DEMO_MNEMONIC is not set) and no injected wallet detected.
+            </p>
+          )}
+        </div>
+      )}
+
+      {signingAccount !== null && (
+        <>
+          <div className="panel">
+            <h2>Act as</h2>
+            <div className="btn-row">
+              {demoMode ? (
+                <>
+                  <select value={actAs} onChange={(e) => changeActAs(Number.parseInt(e.target.value, 10))} disabled={busy}>
+                    {DEMO_ROLES.map((role) => (
+                      <option key={role.index} value={role.index}>
+                        {role.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="muted small mono" title={signingAccount}>
+                    {shortenAddress(signingAccount, 10, 8)}
+                  </span>
+                  {wallet.isAuditor === true && <span className="pill pill-ok">auditor</span>}
+                </>
+              ) : (
+                <span className="muted small">
+                  Injected wallet <span className="mono">{shortenAddress(signingAccount, 10, 8)}</span> signs every
+                  step — Acknowledge/Veto only succeed if this account is the Registry auditor.
+                </span>
+              )}
+              <span className="muted small" style={{ marginLeft: "auto" }}>
+                Vault balance:{" "}
+                <strong title={vaultBalance !== null ? `${vaultBalance} wei` : undefined}>
+                  {vaultBalance === null ? "—" : `${weiToEth(vaultBalance)} ETH`}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          {wrongNetwork && <div className="banner banner-err">WRONG NETWORK — submissions blocked outside chain 31337.</div>}
+          {error !== null && (
+            <div className="banner banner-err">
+              {error}{" "}
+              <button onClick={() => setError(null)} style={{ marginLeft: 8 }}>
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          <div className="panel">
+            <h2>Guided lifecycle</h2>
+            <ol className="stepper">
+              <Step index={0} current={currentIdx} title="1 · Requester creates a transfer request" doneDesc={createTx !== null ? `tx ${shortenHash(createTx.hash, 10, 8)} · block #${createTx.blockNumber}` : undefined}>
+                <p className="step-desc">
+                  Signs <span className="mono">Vault.requestTransfer(recipient, amount, validity)</span> with the
+                  Requester key. The Registry records an immutable action hash binding chain, contracts, policy, amount
+                  and recipient.
+                </p>
+                {phase === "create" && (
+                  <div className="btn-row">
+                    <label className="field">
+                      Amount (ETH)
+                      <input value={amountEth} onChange={(e) => setAmountEth(e.target.value)} style={{ width: 140 }} />
+                    </label>
+                    <label className="field">
+                      Validity (s)
+                      <input
+                        type="number"
+                        value={validity}
+                        min={policy === null ? undefined : Number(policy.reviewDelay) + 1}
+                        max={policy === null ? undefined : Number(policy.maxValidity)}
+                        onChange={(e) => setValidity(Number.parseInt(e.target.value, 10) || DEFAULT_VALIDITY)}
+                        style={{ width: 110 }}
+                      />
+                    </label>
+                    <label className="field" style={{ flex: 1, minWidth: 260 }}>
+                      Recipient ({recipientLabel})
+                      <input value={recipient} onChange={(e) => setRecipient(e.target.value)} className="mono" />
+                    </label>
+                    <button className="btn-primary" disabled={busy || signingAccount === null} onClick={() => void createRequest()}>
+                      {busy ? "Submitting…" : "Create request"}
+                    </button>
+                    {vaultBalance !== null && ethToWei(amountEth) !== null && vaultBalance < (ethToWei(amountEth) ?? 0n) && (
+                      <button disabled={busy} onClick={() => void fundVault()} title={`Deposit ${FUND_AMOUNT_ETH} ETH of test ETH into the vault`}>
+                        Fund vault (+{FUND_AMOUNT_ETH} ETH)
+                      </button>
+                    )}
+                  </div>
+                )}
+                {policy !== null && phase === "create" && (
+                  <p className="muted small">
+                    Validity must satisfy reviewDelay &lt; validity ≤ maxValidity → currently{" "}
+                    {Number(policy.reviewDelay) + 1}…{policy.maxValidity} s.
+                  </p>
+                )}
+              </Step>
+
+              <Step index={1} current={currentIdx} title="2 · Monitor indexes the event" doneDesc={indexed && detail !== null ? `indexed — status "${detail.request.status}"` : undefined}>
+                <p className="step-desc">
+                  The Monitor picks up <span className="mono">RequestCreated</span> from the chain and projects it into
+                  the read API. This page polls every {POLL_MS / 1000}s — no refresh needed.
+                </p>
+                {phase === "indexing" && <p className="muted small">Waiting for the indexer… (usually &lt; 5s)</p>}
+              </Step>
+
+              <Step index={2} current={currentIdx} title="3 · Auditor acknowledges" doneDesc={ackTx !== null ? `tx ${shortenHash(ackTx.hash, 10, 8)} · block #${ackTx.blockNumber}` : undefined}>
+                <p className="step-desc">
+                  The auditor reviews the recorded action and signs <span className="mono">acknowledge(requestId)</span>.
+                  ACK is the auditors acceptance to the review window — it does not move funds.
+                </p>
+                {phase === "ack" && (
+                  <div className="btn-row">
+                    <button className="btn-ok" disabled={busy || wallet.isAuditor !== true} onClick={() => void ack()}>
+                      {busy ? "Submitting…" : "Acknowledge (Auditor key)"}
+                    </button>
+                    {wallet.isAuditor !== true && (
+                      <span className="muted small">
+                        {demoMode ? "Switch " : "This account is not the auditor — switch to "}
+                        <strong>Auditor</strong>
+                        {demoMode ? " role above." : " in your wallet."}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </Step>
+
+              <Step index={3} current={currentIdx} title="4 · Review window (forced delay)" doneDesc={reviewRemaining !== null && reviewRemaining <= 0 ? "review window elapsed" : undefined}>
+                <p className="step-desc">
+                  After ACK, execution stays blocked for <strong>reviewDelay</strong> seconds — the pre-execution audit
+                  opportunity. Anyone can still inspect the action hash and VETO during this window.
+                </p>
+                {phase === "review" && (
+                  <>
+                    {reviewRemaining !== null && reviewRemaining > 0 ? (
+                      <>
+                        <div className="progress">
+                          <div
+                            style={{
+                              width: `${policy !== null && Number(policy.reviewDelay) > 0 ? Math.min(100, Math.max(0, ((Number(policy.reviewDelay) - reviewRemaining) / Number(policy.reviewDelay)) * 100)) : 0}%`,
+                            }}
+                          />
+                        </div>
+                        <p className="mono">execute unlocks in {formatCountdown(reviewRemaining)}</p>
+                      </>
+                    ) : (
+                      <p className="mono">review window elapsed — request is executable.</p>
+                    )}
+                  </>
+                )}
+              </Step>
+
+              <Step index={4} current={currentIdx} title="5 · Execute the transfer" doneDesc={execTx !== null ? `tx ${shortenHash(execTx.hash, 10, 8)} · block #${execTx.blockNumber}` : undefined}>
+                <p className="step-desc">
+                  Once acknowledged + review elapsed + not expired + not vetoed, anyone may submit{" "}
+                  <span className="mono">Vault.execute(requestId)</span>. Conditions, consumption and transfer are
+                  atomic — double spend and reentrancy revert.
+                </p>
+                {phase === "execute" && (
+                  <div className="btn-row">
+                    <button className="btn-primary" disabled={busy} onClick={() => void execute()}>
+                      {busy ? "Submitting…" : "Execute transfer"}
+                    </button>
+                    <span className="muted small">
+                      {weiToEth(detail?.request.amount ?? "0")} ETH → {shortenAddress(recipient, 8, 6)}
+                    </span>
+                  </div>
+                )}
+                {phase === "review" && onchain !== null && (
+                  <p className="muted small">
+                    Not yet executable: {REASON_NAMES[onchain.reason] ?? onchain.reason} — the Execute button unlocks
+                    automatically when the window closes.
+                  </p>
+                )}
+              </Step>
+
+              <Step index={5} current={currentIdx} title="6 · Done — verify anywhere" doneDesc={phase === "done" ? "status: executed" : undefined}>
+                {phase === "done" && (
+                  <>
+                    <p className="step-desc">
+                      The request is <strong>executed</strong> and the ledger holds every step with block/tx proofs.
+                    </p>
+                    <div className="btn-row">
+                      <button
+                        onClick={() => {
+                          if (requestId !== null) navigate(`#/requests/${requestId}`);
+                        }}
+                      >
+                        Open in Audit detail
+                      </button>
+                      <button onClick={startOver}>Run another round</button>
+                    </div>
+                  </>
+                )}
+              </Step>
+            </ol>
+
+            {phase === "vetoed" && (
+              <div className="banner banner-warn">
+                This request was vetoed — the transfer is permanently blocked. That is the veto right working.{" "}
+                <button onClick={startOver}>Run another round</button>
+              </div>
+            )}
+            {phase === "unknown" && (
+              <div className="banner banner-err">
+                On-chain state unavailable for this request — is the portal pointing at chain 31337 with the same
+                deployment? <button onClick={startOver}>Reset</button>
+              </div>
+            )}
+          </div>
+
+          {requestId !== null && detail !== null && (
+            <p className="muted small">
+              Current request: <span className="mono" title={requestId}>{shortenHash(requestId, 12, 10)}</span> ·
+              on-chain status {onchain === null ? "—" : onchain.status} · index status {detail.request.status}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Step({
+  index,
+  current,
+  title,
+  doneDesc,
+  children,
+}: {
+  index: number;
+  current: number;
+  title: string;
+  doneDesc?: string;
+  children: ReactNode;
+}) {
+  const done = index < current;
+  const isCurrent = index === current;
+  return (
+    <li className={done ? "step-done" : isCurrent ? "step-current" : undefined}>
+      <div className="step-num">{done ? "✓" : index + 1}</div>
+      <div className="step-body">
+        <div className="step-title">{title}</div>
+        {done && doneDesc !== undefined && <div className="step-desc mono">{doneDesc}</div>}
+        {children}
+      </div>
+    </li>
+  );
+}

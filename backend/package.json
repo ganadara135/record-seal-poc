@@ -7,7 +7,7 @@
   "scripts": {
     "api": "node src/index.ts",
     "check": "tsc --noEmit",
-    "test": "node --test \"test/*.test.ts\""
+    "test": "node --test --test-concurrency=1 \"test/*.test.ts\""
   },
   "dependencies": {
     "fastify": "^5.12.10",
