@@ -868,3 +868,103 @@ Invoke-WebRequest "http://127.0.0.1:5173/api/v1/requests"      # → 200 (프록
 - 잘못된 체인 live 제출(지갑을 타 네트워크에서 서명 시도)은 컨테이너 스택에서 재현 불가 — chainGuard 단위 테스트 + 수동 체크리스트로 대체(D-055).
 - 데모 모드에는 공개 Hardhat mnemonic이 Vite 번들에 인라인된다 — 31337 로컬 전용(D-048). P6(Sepolia)에서는 데모 모드를 활성화하지 않는다.
 - SSE는 단일 인스턴스 메모리 폴링, no-replay, 무인증(공개 읽기 전용) — P7 운영 배포에서 재평가.
+
+---
+
+## 2026-12-20 — P6 준비 완료 (P6-pre) — Sepolia 배포 실행은 사용자 승인 대기
+
+배포는 실행하지 않았다. 커밋하지 않았다(부모 세션이 처리). 실행 중인 compose 서비스 5개(hardhat/postgres/monitor/backend/portal)를 변경·재시작하지 않았다. 기존 코드도 수정하지 않았다. 신규 문서·예시 매니페스트 작성과 읽기 전용 외부 실측만 수행했다.
+
+### 0) 생성·변경 파일
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| `docs/SEPOLIA.md` | 신규 | Sepolia 배포 런북 (전제·비용, RPC 실측, 지갑·faucet, 배포 절차, 매니페스트, 소스 검증, E03 5권리 체크리스트, 연동 전환, 롤백, 승인 항목, 재현 명령) |
+| `deployments/sepolia.example.json` | 신규 | 예시 매니페스트 — 플레이스홀더 주소, 정책 300/86400, policyId 고정값 |
+| `docs/TASKS.md` | 수정 | P6 절에 "준비 완료, 실행은 사용자 승인 대기" 주석 + 각 항목 런북 링크. 오타 "Etherspot"→"Etherscan" 수정 |
+| `docs/PROGRESS.md` | 수정 | 이 절 추가 |
+| `docs/DECISIONS.md` | 수정 | D-056(RPC 선택)·D-057(매니페스트)·D-058(준비 범위) 추가 |
+| `.env.example` | 수정 | Sepolia 절에 configVariable 지연 로딩 동작 + `--env-from-file` 전달 안내 2줄 추가 |
+| `README.md` | 수정 | 문서 링크 줄에 docs/SEPOLIA.md 추가 |
+
+### 1) 공개 RPC 실측 (2026-12-20, hardhat 컨테이너 내부 node, 읽기 전용 eth_chainId)
+
+임시 스크립트(실행 후 삭제, 커밋 대상 아님)로 7개 엔드포인트를 점검했다. 원본 출력:
+
+```
+publicnode https://ethereum-sepolia-rpc.publicnode.com http=200 chainId=0xaa36a7
+ethpandaops https://rpc.sepolia.ethpandaops.io http=200 chainId=0xaa36a7
+tenderly https://sepolia.gateway.tenderly.co http=200 chainId=0xaa36a7
+drpc https://sepolia.drpc.org http=200 chainId=0xaa36a7
+blastapi https://eth-sepolia.public.blastapi.io http=403 chainId={"code":-32000,"message":"Blast API is no longer available. Please update your integration to use Alchemy's API instead: https://alchemy.com"}
+1rpc https://1rpc.io/sepolia http=200 chainId=0xaa36a7
+sepolia.org https://rpc.sepolia.org FAIL Unexpected token '<', "<!DOCTYPE "... is not valid JSON
+```
+
+→ 5개 정상(`0xaa36a7` = Sepolia 11155111), blastapi는 서비스 종료, sepolia.org는 JSON 아님. 기본/fallback 결정: D-056.
+
+### 2) getLogs 한도 확인 (Monitor 의존 검증)
+
+publicnode 기준, 주소 필터 없이 `eth_getLogs`는 `-32701 "Please specify an address in your request..."`로 거부. Monitor가 사용하는 방식(주소 필터 포함 — `monitor/src/indexer.ts`가 registry+vault 주소 집합으로 호출)은 정상 동작:
+
+```
+eth_blockNumber: 0xbcda84 (dec 12376708) http-ok
+eth_getLogs(address, 10 blocks): OK, logCount=0
+eth_getLogs(address, 5000 blocks): OK, logCount=0
+(주소 필터 없이) eth_getLogs(10 blocks): ERROR {"code":-32701,"message":"Please specify an address in your request or, to remove restrictions, order a dedicated full node here: ..."}
+```
+
+→ Monitor와 호환 문제 없음. 요율 제한은 감수, 전용 RPC 전환 시점은 런북 §2·§10에 기록.
+
+### 3) policyId 공식 검증 (sepolia.example.json 고정값 근거)
+
+ActionHash.sol `policyId` 규약과 동일한 공식(viem `keccak256(abi.encode(POLICY_TYPE, uint64, uint64))`)으로 계산:
+
+```
+policyId(300, 86400): 0x33d49c9df32764a96536557bb8421831ee7e421d99f727fddd064b57dc04dce2
+policyId(120, 3600): 0x2e1045819177dcfe2ac4114bf9317dac04a68ab485c5718afbe10dbecc366319
+matches local.example.json: true
+```
+
+→ 로컬 값 재계산이 `deployments/local.example.json`의 policyId와 정확히 일치 — 공식 검증됨. Sepolia 값(300초/86400초, PLAN §3.2)은 `sepolia.example.json`에 고정.
+
+### 4) Hardhat 3.25.0 검증 능력 확인 (`--help` 실측)
+
+- `npx hardhat --version` → `3.25.0`.
+- 내장 `verify` 작업 존재: "Verify a contract on all supported explorers", 서브태스크 `verify blockscout` / `verify etherscan`, 옵션 `--constructor-args-path`, `--creation-tx-hash`(Sourcify), `--force`.
+- `ignition deploy --help`에 `--verify` 플래그 존재("Verify the deployment on all enabled verifiers").
+- → 소스 검증은 별도 도구 없이 Hardhat 내장 기능으로 가능. 필요한 설정(verify 섹션)은 승인 후 코드 변경 항목(D-058).
+
+### 5) gitignore 동작 확인
+
+```
+git check-ignore -v deployments/sepolia.json deployments/sepolia.example.json .env
+→ .gitignore:16:deployments/*    deployments/sepolia.json
+  .gitignore:17:!deployments/*.example.json    deployments/sepolia.example.json
+  .gitignore:20:.env    .env
+git check-ignore deployments/sepolia.example.json → exit 1 (무시되지 않음 = 커밋 가능)
+```
+
+### 6) faucet·외부 정보 확인 (2026-12-20 웹 검색 — 시점 의존, 실행 시 재확인)
+
+- Alchemy faucet(`alchemy.com/faucets/ethereum-sepolia`): 페이지에서 "24시간마다 0.1 ETH, 계정 불필요" 확인. 수령 자격 조건(2026년 출처 기준 메인넷 잔고 ≥0.001 ETH 등)은 페이지에서 직접 확인 필요.
+- Google Cloud Web3 faucet: Google 계정 로그인, 소액 일 drip(2026년 출처). 페이지가 JS SPA라 내용 자동 검증 불가 — 확인 필요로 표시.
+- Blockscout 공개 Sepolia explorer(`eth-sepolia.blockscout.com`) 존재 확인 — Etherscan 대안 검증 경로.
+
+### 7) 하지 않은 것 (승인 대기 — 런북 §10)
+
+- 지갑 생성·faucet 신청·컨트랙트 배포·소스 검증·E03 근거 수집.
+- 코드 변경 4건: ① RecordSealSepolia ignition 모듈 ② verify 설정 ③ (선택) export-manifest Sepolia 지원 ④ (선택) portal 쓰기 경로 expected 체인 배선.
+- git add/commit/push — 부모 세션 지침대로 하지 않았다.
+
+### 8) 인코딩·오염 스캔
+
+신규·변경 7개 파일(docs/SEPOLIA.md, deployments/sepolia.example.json, docs/TASKS.md, docs/PROGRESS.md, docs/DECISIONS.md, .env.example, README.md)에 대해 임시 node 스캔 스크립트(컨테이너에서 실행, 사용 후 삭제)로 검사: BOM(EF BB BF) 없음, CR(0x0D) 없음(LF), U+FFFD 없음, 한글 외 금지 문자 스캔.
+
+```
+scanned 7 files, problems: 0
+```
+
+- 금지 문자 목록: CJK·가나·Cyrillic·아랍·태국·베트남·라틴 확장 등. 기존 문서 관용 표기(«», ①②③, ×)와 과거 인시던트 기록의 mojibake 인용("재오گان" — 이 문서 P4-a 절 «2. 검증 실행 기록» 2항에 이미 커밋된 인용)은 허용 처리.
+- `deployments/sepolia.example.json`은 JSON 파싱 검증 통과.
+- 작성 중 발견·수정: 초안에 섞인 비한글 단어(중국어·일본어·베트남어·터키어 등) 9건 — 전부 한국어로 교체 후 재스캔 통과.

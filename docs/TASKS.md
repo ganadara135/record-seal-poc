@@ -83,10 +83,12 @@
 
 **인수 기준**: 트랜잭션 링크, 주소·ABI·배포 블록 문서, 공개 기록 시연.
 
-- [ ] Sepolia 전용 테스트 지갑·RPC 준비 (사용자 승인 후)
-- [ ] Ignition 배포 + Etherspot 소스 검증
-- [ ] 주소 매니페스트 (deployments/sepolia.example.json)
-- [ ] E03: Explorer에서 5개 권리 확인 근거 수집
+**준비 완료 (2026-12-20) — 실행은 사용자 승인 대기.** 런북: [docs/SEPOLIA.md](./SEPOLIA.md)
+
+- [ ] Sepolia 전용 테스트 지갑·RPC 준비 (사용자 승인 후) — 준비 완료: RPC 실측·지갑/faucet 안내·재현 명령은 docs/SEPOLIA.md §2~§3 참조
+- [ ] Ignition 배포 + Etherscan 소스 검증 — 배포 절차·필요 코드 변경: docs/SEPOLIA.md §4·§6 (배포 실행은 승인 대기)
+- [ ] 주소 매니페스트 (deployments/sepolia.example.json) — 예시는 작성됨(플레이스홀더 주소, 커밋 대상), 실제 deployments/sepolia.json은 배포 후 생성(gitignore 대상): docs/SEPOLIA.md §5
+- [ ] E03: Explorer에서 5개 권리 확인 근거 수집 — 5권리 매핑·체크리스트: docs/SEPOLIA.md §7
 
 ---
 

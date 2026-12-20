@@ -342,3 +342,18 @@
 
 - **결정**: "잘못된 체인 제출 방지"는 3중으로 검증한다 — ① UI 모든 쓰기 경로의 관문인 순수 함수 `chainGuard.ts`의 단위 테스트(31337 통과, 1·11155111·137·8453 거부, expected 오버라이드), ② 컨트랙트 수준의 계정·상태 가드 E2E(NotRequester/NotAuditor/NotExecutable/WrongStatus), ③ 수동 UI 체크리스트(지갑 네트워크를 다른 체인으로 전환 시 제출 차단). 컨테이너 스택에는 제2 로컬 체인이 없으므로 live wrong-chain 제출 재현은 ③으로 한정한다(제한 사항 문서화).
 - **이유**: 제2 RPC 체인을 compose에 상시 추가하는 것은 스택 단순성 대비 이익이 작다. chainGuard는 모든 쓰기 경로의 단일 관문이라 순수 함수 단위 테스트가 핵심 보장을 직접 커버한다.
+
+## D-056 — Sepolia RPC: publicnode 기본 + fallback 체인, blastapi·sepolia.org 제외
+
+- **결정**: P6의 `SEPOLIA_RPC_URL` 기본값은 `https://ethereum-sepolia-rpc.publicnode.com`(API 키 불필요)으로 하고, 장애 시 `rpc.sepolia.ethpandaops.io` → `sepolia.gateway.tenderly.co` → `sepolia.drpc.org` → `1rpc.io/sepolia` 순으로 전환한다. `eth-sepolia.public.blastapi.io`(서비스 종료, HTTP 403)와 `rpc.sepolia.org`(JSON 아님 응답)는 제외 목록에 넣는다. 어떤 엔드포인트로 전환하든 사용 전 `eth_chainId == 0xaa36a7`을 재확인한다(계획서 §10.1).
+- **이유**: 2026-12-20 컨테이너에서 7개 엔드포인트를 실측했다(원본 출력: docs/PROGRESS.md «P6 준비»). publicnode는 `eth_getLogs`를 주소 필터 없이 거부하지만(-32701), 주소 필터 포함 호출은 5,000블록 청크에서 정상 동작한다 — Monitor indexer가 registry+vault 주소 필터를 항상 포함하므로(`monitor/src/indexer.ts`) 호환 문제 없다. 공개 RPC의 IP당 요율 제한은 감수하고, 장시간 데모·P8 독립 Monitor 전에는 키 붙은 전용 RPC로 재고한다(런북 §2·§10).
+
+## D-057 — Sepolia 매니페스트: example만 커밋(플레이스홀더) + policyId 공식 고정, 실제 manifest는 수동 생성
+
+- **결정**: `deployments/sepolia.example.json`을 커밋한다 — 주소는 0플레이스홀더, 정책은 PLAN §3.2 Sepolia 컬럼(300초/86400초), `policyId`는 `ActionHash.policyId` 공식으로 계산한 고정값 `0x33d49c9d...04dce2`를 넣는다. 실제 배포 매니페스트 `deployments/sepolia.json`은 gitignore 대상이며 배포 후 example을 복사해 수동 작성한다. `export-manifest.ts`는 Sepolia에 쓰지 않는다.
+- **이유**: `export-manifest.ts`는 network "hardhat-local"·정책 120/3600·Hardhat 기본 테스트 계정·출력 `deployments/local.json`이 하드코딩돼 있어 인자(chain ID)만 Sepolia에 맞춰도 나머지 로컬 값이 그대로 생성된다 — 이 준비 작업은 코드 변경이 금지되어 스크립트를 수정하지 않았고(수정 여부는 D-058 승인 항목), 대안으로 example 매니페스트 + 수동 작성 절차를 런북에 문서화했다. policyId 공식은 같은 공식으로 로컬 값(120, 3600)을 재계산해 `local.example.json`의 policyId와 일치함을 2026-12-20 컨테이너에서 검증했다(부록: docs/SEPOLIA.md §5·부록 A).
+
+## D-058 — P6 준비 범위: 코드·배포 금지, 필요한 코드 변경 4건은 승인 후 실행으로 명시
+
+- **결정**: P6 준비는 문서·예시 매니페스트·읽기 전용 실측으로 한정한다 — 배포 실행, git 커밋, 실행 중인 compose 서비스 변경, 기존 코드 수정을 하지 않는다. 배포에 필요한 코드 변경 4건을 런북(docs/SEPOLIA.md)에 항목별로 명시하고 사용자 승인 후 진행하는 것으로 본다: ① `ignition/modules/RecordSealSepolia.ts` 신규 작성(정책 300/86400, 명시적 역할 주소 — 기존 모듈의 `m.getAccount(1|2)`와 120/3600 하드코딩은 HTTP 네트워크에서 사용 불가, 로컬 모듈은 보존), ② `hardhat.config.ts` verify 설정(Etherscan API 키 또는 Sourcify), ③ (선택) `export-manifest.ts` Sepolia 지원, ④ (선택, P7 공개 데모 전) portal 쓰기 경로의 `assertLocalChain` expected 오버라이드 환경 변수 배선.
+- **이유**: 계획서 §10.2.2 "Sepolia 컨트랙트 배포는 수동으로 별도 실행", AGENTS.md "스마트 컨트랙트 배포는 승인된 범위에서 실행"을 따른다. portal 쓰기 경로는 현재 기본 31337 기대(31337 이외의 모든 체인에서 chainGuard가 차단)가 **올바른 기본 안전 동작**이다(E02 검증) — Sepolia 쓰기 지원은 D-048의 "데모 모드 금지"와 함께 승인 시점 결정 사항으로 남긴다.

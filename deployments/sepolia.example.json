@@ -1,0 +1,22 @@
+{
+  "network": "sepolia",
+  "chainId": 11155111,
+  "contracts": {
+    "registry": "0x0000000000000000000000000000000000000000",
+    "vault": "0x0000000000000000000000000000000000000000"
+  },
+  "policy": {
+    "reviewDelay": 300,
+    "maxValidity": 86400,
+    "policyId": "0x33d49c9df32764a96536557bb8421831ee7e421d99f727fddd064b57dc04dce2"
+  },
+  "roles": {
+    "deployer": "0x0000000000000000000000000000000000000000",
+    "auditor": "0x0000000000000000000000000000000000000000",
+    "requester": "0x0000000000000000000000000000000000000000",
+    "note": "PLACEHOLDER — 실제 배포 후 Sepolia 지갑 주소로 채운다. 로컬 예시의 Hardhat 기본 테스트 계정은 다른 네트워크에서 절대 사용하지 않는다 (local.example.json roles.note 참조). 요청용/감사용 키는 서로 달라야 한다 (PLAN §3.1)."
+  },
+  "abiSource": "blockchain/artifacts — npx hardhat build",
+  "generatedBy": "manual — docs/SEPOLIA.md §5 (export-manifest.ts는 로컬 전용: network/정책/계정/출력 경로가 31337 고정)",
+  "note": "Example (committed). 실제 파일 deployments/sepolia.json은 gitignore 대상이며 배포(docs/SEPOLIA.md §4) 후 생성한다. 0x0000...000 주소는 미입력 플레이스홀더다. policyId는 ActionHash.policyId 규약 keccak256(abi.encode(POLICY_TYPE, uint64(300), uint64(86400)))의 고정값이며, 같은 공식으로 로컬 값(120, 3600)을 재계산해 local.example.json의 policyId와 일치함을 2026-12-20에 검증했다. 정책 파라미터는 PLAN §3.2 Sepolia 컬럼(검토시간 300초, 유효기간 24시간)을 따른다. 온체인 상태가 진실 공급원이며 매니페스트는 복구 가능한 로컬 인덱스다."
+}
