@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Record Seal — Ethereum PoC: 실행 전 감사 기회와 거부권을 입증하는 공유 신뢰 계층",
   "workspaces": [
-    "blockchain"
+    "blockchain",
+    "packages/sdk"
   ],
   "engines": {
     "node": ">=22.13.0"
@@ -13,6 +14,7 @@
   "scripts": {
     "build": "npm run build --workspace @record-seal/blockchain",
     "test": "npm run test --workspace @record-seal/blockchain",
-    "node": "npm run node --workspace @record-seal/blockchain"
+    "node": "npm run node --workspace @record-seal/blockchain",
+    "scenario": "npm run scenario --workspace @record-seal/sdk"
   }
 }

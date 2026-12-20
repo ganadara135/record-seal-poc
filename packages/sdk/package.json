@@ -1,0 +1,18 @@
+{
+  "name": "@record-seal/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Record Seal 로컬 시나리오 CLI — viem으로 로컬 Hardhat 노드에서 감사 흐름 전체(정상 실행/거부/무ACK/불변성)를 재현·입증한다",
+  "scripts": {
+    "scenario": "node src/scenario.ts",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "viem": "^2.58.14"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "~6.0.3"
+  }
+}

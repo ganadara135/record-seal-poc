@@ -25,6 +25,17 @@ export default defineConfig({
       type: "edr-simulated",
       chainType: "l1",
     },
+    // 로컬 상주 노드(compose의 hardhat 서비스)에 대한 HTTP 네트워크.
+    // Ignition 배포 산출물(ignition/deployments/chain-<chainId>/)은 상주 네트워크에만
+    // 생성된다 — hardhatMainnet 같은 in-memory(edr) 네트워크에는 생성되지 않는다.
+    // 컨테이너 네트워크 내부 주소가 기본값. 호스트에서 실행할 때는
+    // RS_LOCALHOST_RPC_URL=http://127.0.0.1:8545 로 오버라이드한다.
+    // 노드의 계정은 서버에서 이미 열려 있으므로(unlocked) 키 설정 없이 계정0으로 배포된다.
+    localhost: {
+      type: "http",
+      chainType: "l1",
+      url: process.env.RS_LOCALHOST_RPC_URL ?? "http://hardhat:8545",
+    },
     // OP 스택 시뮬레이션 네트워크 — 이후 멀티체인 검증(P3+/v0.2)용, P1에서는 미사용
     hardhatOp: {
       type: "edr-simulated",

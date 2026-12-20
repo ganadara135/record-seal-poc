@@ -23,6 +23,7 @@ WORKDIR /app
 # 1) 워크스페이스 의존성 설치 — lockfile이 바뀌기 전까지 레이어 캐시 재사용
 COPY package.json package-lock.json ./
 COPY blockchain/package.json ./blockchain/
+COPY packages/sdk/package.json ./packages/sdk/
 RUN npm ci
 
 # 2) 샘플 컨트랙트 사전 컴파일 — solc 바이너리를 이미지 레이어에 캐싱

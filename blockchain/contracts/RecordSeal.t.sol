@@ -450,6 +450,97 @@ contract RecordSealTest is Test {
     }
 
     // ------------------------------------------------------------------
+    // P3 보강 1 — 원자성 입증: 실패한 execute가 요청을 소비하지 않음을 증명
+    // (C09의 잔고 부족 revert와 연결 — 충전 후 동일 요청이 성공해야 한다)
+    // ------------------------------------------------------------------
+
+    function test_P3_Atomicity_InsufficientBalanceDoesNotConsume() public {
+        // Vault 잔고(10 ether)를 초과하는 금액으로 요청
+        bytes32 id = _requestTo(recipient, 20 ether, VALIDITY);
+        _ack(id);
+        vm.warp(block.timestamp + REVIEW_DELAY + 1);
+
+        // 잔고 부족 → InsufficientBalance로 revert. 실패는 요청을 소비하지 않는다.
+        vm.expectRevert(
+            abi.encodeWithSelector(RecordSealVault.InsufficientBalance.selector, 10 ether, 20 ether)
+        );
+        vault.execute(id);
+
+        // revert 후에도 상태는 Acknowledged 유지 (C09와 동일 불변식)
+        assertEq(
+            uint8(registry.getRequest(id).status), uint8(RecordSealRegistry.Status.Acknowledged)
+        );
+
+        // Vault 잔고를 25 ether로 충전 → 동일 요청이 정상 실행 성공
+        vm.deal(address(vault), 25 ether);
+        vault.execute(id);
+
+        // 저장된 금액(20 ether)이 정확히 한 번 전송됨 — 실패 후 재시도분 없음
+        assertEq(recipient.balance, 20 ether);
+        assertEq(address(vault).balance, 5 ether);
+        assertEq(
+            uint8(registry.getRequest(id).status), uint8(RecordSealRegistry.Status.Executed)
+        );
+
+        // 이미 소비된 요청의 재실행은 불가 (중복 실행 방지)
+        vm.expectRevert(
+            abi.encodeWithSelector(RecordSealRegistry.NotExecutable.selector, RecordSealRegistry.Reason.Executed)
+        );
+        vault.execute(id);
+    }
+
+    // ------------------------------------------------------------------
+    // P3 보강 2 — 불변성 입증: 실행(Executed) 이후에도 행위 필드와 actionHash 불변
+    // ------------------------------------------------------------------
+
+    function test_P3_RecordImmutableAfterExecution() public {
+        bytes32 id = _request(); // requester → recipient, 1 ether
+
+        // 실행 전 스냅샷 (Pending 상태)
+        RecordSealRegistry.Request memory beforeExec = registry.getRequest(id);
+        assertTrue(registry.verifyActionHash(id));
+
+        _ack(id);
+        vm.warp(block.timestamp + REVIEW_DELAY);
+        uint256 recipientBefore = recipient.balance;
+        vault.execute(id);
+
+        // (a) 행위 필드는 실행 전과 동일 — 달라지는 것은 status 전이뿐
+        RecordSealRegistry.Request memory afterExec = registry.getRequest(id);
+        assertEq(afterExec.vault, beforeExec.vault);
+        assertEq(afterExec.requester, beforeExec.requester);
+        assertEq(afterExec.recipient, beforeExec.recipient);
+        assertEq(afterExec.amount, beforeExec.amount);
+        assertEq(afterExec.nonce, beforeExec.nonce);
+        assertEq(afterExec.policyId, beforeExec.policyId);
+        assertEq(afterExec.expiresAt, beforeExec.expiresAt);
+        assertEq(afterExec.createdAt, beforeExec.createdAt);
+        assertEq(afterExec.actionHash, beforeExec.actionHash);
+        assertEq(uint8(afterExec.status), uint8(RecordSealRegistry.Status.Executed));
+
+        // (b) verifyActionHash 여전히 true
+        assertTrue(registry.verifyActionHash(id));
+
+        // (c) 수취인은 저장된 금액을 정확히 받음 (잔고 delta 검증)
+        assertEq(recipient.balance - recipientBefore, 1 ether);
+        assertEq(address(vault).balance, 9 ether);
+
+        // (d) 오프체인 규약(Solidity ActionHash 라이브러리)으로 재계산한 actionHash == 저장본
+        bytes32 recomputed = ActionHash.actionHash(
+            block.chainid,
+            address(registry),
+            address(vault),
+            afterExec.requester,
+            afterExec.recipient,
+            afterExec.amount,
+            afterExec.nonce,
+            afterExec.policyId,
+            afterExec.expiresAt
+        );
+        assertEq(recomputed, afterExec.actionHash);
+    }
+
+    // ------------------------------------------------------------------
     // 예치 경로 (기본)
     // ------------------------------------------------------------------
 

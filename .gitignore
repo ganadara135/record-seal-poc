@@ -9,7 +9,12 @@ types/
 coverage/
 .gas-snapshot
 snapshots/
-ignition/deployments/
+# slashes are anchored to the .gitignore location (repo root) — you need to spell out the workspace path
+blockchain/ignition/deployments/
+
+# --- Deployment manifest (only the example is committed) ---
+deployments/*
+!deployments/*.example.json
 
 # --- Environment / secrets ---
 .env
