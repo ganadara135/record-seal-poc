@@ -1,0 +1,20 @@
+{
+  "name": "@record-seal/database",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Record Seal DB 스키마·마이그레이션 러너 — SQL+스크립트 전용 워크스페이스 (런타임 서비스의 pg 의존성은 monitor/backend가 각각 직접 보유)",
+  "scripts": {
+    "migrate": "node migrate.ts",
+    "ensure-test-db": "node scripts/ensure-test-db.ts",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "typescript": "~6.0.3"
+  }
+}

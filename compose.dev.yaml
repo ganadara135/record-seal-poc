@@ -3,7 +3,8 @@
 # 사용: docker compose -f compose.yaml -f compose.dev.yaml <command>
 #
 # P1: 로컬 RPC 노드를 호스트 localhost에만 노출한다.
-#     postgres/api/monitor/portal/nginx 서비스는 이후 단계(P4~P7)에서 추가한다.
+# P4-a: postgres 서비스 추가 (계획서 §7 서비스명, §9 포트 미노출).
+#       api/monitor/portal/nginx 서비스는 이후 단계(P4-b~P7)에서 추가한다.
 
 services:
   hardhat:
@@ -11,3 +12,27 @@ services:
       # 로컬 Hardhat RPC — 호스트 127.0.0.1:8545 (chain ID 31337)
       # 외부 노출 금지: 바인딩을 127.0.0.1로 한정한다.
       - "127.0.0.1:8545:8545"
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      # 개발 전용 자격증명 — 로컬 PoC 전용 고정 값이며 실제 기밀이 아니다.
+      # 운영(P7, compose.prod.yaml)에서는 다른 자격증명 + Compose secrets/서버 파일로 교체한다
+      # (.env.example «P4» 주석 참조).
+      POSTGRES_USER: record_seal
+      POSTGRES_PASSWORD: record_seal
+      POSTGRES_DB: record_seal
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # 호스트 포트 미노출 (계획서 §9 — PostgreSQL 포트 미노출, dev도 동일 정책).
+    # 디버깅 접속: docker compose -f compose.yaml -f compose.dev.yaml exec -T postgres psql -U record_seal -d record_seal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U record_seal -d record_seal"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  pgdata:
