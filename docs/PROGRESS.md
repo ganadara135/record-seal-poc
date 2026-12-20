@@ -1073,3 +1073,19 @@ docker compose -f compose.yaml -f compose.dev.yaml run --rm --env-from-file .env
 - Monitor를 Sepolia에 연결(런북 §8): 로컬 monitor 서비스의 RS_RPC_URL 전환은 이번 범위에서 제외(사용자 승인 대기).
 - portal chainGuard의 Sepolia 쓰기 지원(D-048·D-058 관련 결정 필요).
 - 1차 실행의 고아 요청·2차 실행의 미실행 R2는 만료/미실행 상태 — 테스트넷이므로 방치 무해(런북 §9).
+
+## 2026-12-21 — 로컬 테스트 절차 문서화 (사용자 요청)
+
+사용자 요청으로 로컬에서 직접 테스트하는 절차를 문서화했다.
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| `docs/LOCAL-TESTING.md` | 신규 | 사용자 가이드 — 스택 기동(기존/신규), 자동 테스트 7종(명령→기대 결과 표), Portal 수동 UI 테스트(데모 지갑 모드 `#/demo` 전체 라이프사이클 + RequestDetail 감사 조작 + 체인 가드), CLI 전체 재현(§4, 신규 체인용 배포~검증 7단계), 독립 기록 복원 테스트(§5, P4 인수 기준 재현), 중지·재기동 주의사항(`down -v` 금지 등), 트러블슈팅 9건 |
+| `README.md` | 수정 | 문서 목록에 LOCAL-TESTING.md 링크 추가 |
+
+내용 정확성 확인: 모든 명령은 README «빠른 시작» 원문과 대조하고, Portal 화면
+동작은 소스(`portal/src/screens/Demo.tsx`, `RequestDetail.tsx`, `chain.ts` DEMO_ROLES)로
+검증했다 — Demo 화면은 «로컬 31337 체인 위 실제 서명 라이프사이클»이며 SIMULATION
+배지는 «테스트 ETH 전용» 표시임을 반영했다. 로컬 정책 120/3600초, 역할 계정
+(auditor=account[1], requester=account[2])은 로컬 ignition 모듈 기준으로 기재.
+인코딩 스캔: 두 파일 BOM·CRLF·U+FFFD·외국 문자 0건 통과.

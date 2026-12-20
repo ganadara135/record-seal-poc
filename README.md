@@ -6,6 +6,7 @@
 
 - 계획서: [Record-Seal-Ethereum-PoC-PLAN.md](./Record-Seal-Ethereum-PoC-PLAN.md)
 - 작업 목록: [docs/TASKS.md](./docs/TASKS.md) | 진행 기록: [docs/PROGRESS.md](./docs/PROGRESS.md) | 의사결정: [docs/DECISIONS.md](./docs/DECISIONS.md)
+- 로컬 테스트 절차(사용자 가이드): [docs/LOCAL-TESTING.md](./docs/LOCAL-TESTING.md)
 - Sepolia 배포 런북: [docs/SEPOLIA.md](./docs/SEPOLIA.md) (P6 준비 완료 — 배포 실행은 사용자 승인 대기)
 - 아키텍처: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | 위협 모델: [docs/SECURITY.md](./docs/SECURITY.md)
 - 에이전트 지침: [AGENTS.md](./AGENTS.md)
