@@ -9,7 +9,7 @@
 - 아키텍처: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | 위협 모델: [docs/SECURITY.md](./docs/SECURITY.md)
 - 에이전트 지침: [AGENTS.md](./AGENTS.md)
 
-**현재 상태: P4-a(DB 스키마 + 마이그레이션 러너 + postgres 서비스) 완료** — 테이블 8종 스키마, idempotent 커스텀 러너(체크섬 가드), 테스트 DB 격리 스크립트 검증됨. 컨트랙트 테스트 26 passing 유지. Monitor/API(P4-b)와 Sepolia 배포(P6)는 아직 진행하지 않았다.
+**현재 상태: P4-b(Monitor — 인덱서 + outbox + 검증) 완료** — 읽기 전용 체인 이벤트 수집 루프(증분 폴링·체크포인트·reorg 복구), M01~M03 테스트 23건 통과, compose `monitor` 서비스 동작, 라이브 데모(요청→ACK/거부/실행 3시나리오 수집+온체인 검증 3/3 PASS) 검증됨. 컨트랙트 테스트 26 passing 유지. Read API(P4-c)와 Sepolia 배포(P6)는 아직 진행하지 않았다.
 
 ## 요구 사항
 
@@ -75,6 +75,37 @@ docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/database `
 # 12) DB 확인 (exec만 허용 — 포트 미노출 정책)
 docker compose -f compose.yaml -f compose.dev.yaml exec -T postgres psql -U record_seal -d record_seal -c "\dt"
 
+# 13) Monitor (P4-b) — 컨트랙트 배포 후 vault 등록 → 이벤트 수집 → 온체인 검증
+#     (체인이 비어 있으면: 배포 + 매니페스트 생성이 선행된다)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/blockchain `
+  hardhat npx hardhat ignition deploy ignition/modules/RecordSeal.ts --network localhost
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/blockchain hardhat npm run export-manifest
+
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor `
+  -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal `
+  -e RS_RPC_URL=http://hardhat:8545 hardhat node scripts/register-vault.ts /app/deployments/local.json
+
+# 데모 시나리오(요청→ACK/거부/실행) 생성 후 1회 수집 — 신규 이벤트·outbox 발송 요약 출력
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor `
+  -e RS_RPC_URL=http://hardhat:8545 hardhat node scripts/demo-scenario.ts
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor `
+  -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal `
+  -e RS_RPC_URL=http://hardhat:8545 hardhat node scripts/run-once.ts
+
+# projection ↔ 온체인 검증 (전 필드 + actionHash, 실패 시 exit 1)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor `
+  -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal `
+  -e RS_RPC_URL=http://hardhat:8545 hardhat node scripts/verify-requests.ts
+
+# 14) Monitor 상시 서비스 (읽기 전용 — 포트 미노출, 폴링 루프)
+docker compose -f compose.yaml -f compose.dev.yaml up -d monitor
+docker compose -f compose.yaml -f compose.dev.yaml logs monitor --tail 10
+
+# 15) Monitor 테스트 (M01~M03 — record_seal_test 전용, 가드 내장)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor `
+  -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal_test `
+  -e RS_RPC_URL=http://hardhat:8545 hardhat npm test
+
 # 중지
 docker compose -f compose.yaml -f compose.dev.yaml down
 # package-lock.json을 바꾼 경우 (named volume 재시딩 — pgdata 포함, 로컬 DB 전체 초기화):
@@ -100,8 +131,8 @@ record-seal (저장소 루트)
   AGENTS.md                      에이전트 개발 지침
   Record-Seal-Ethereum-PoC-PLAN.md  추진 계획서 (기준 문서)
   compose.yaml                   공통 Compose (hardhat 서비스)
-  compose.dev.yaml               개발 오버라이드 (127.0.0.1:8545 노출 + postgres 서비스)
-  .env.example                   환경 변수 예시 (P4-a 기준 필수 없음, P4-b 변수는 주석)
+  compose.dev.yaml               개발 오버라이드 (127.0.0.1:8545 노출 + postgres/monitor 서비스)
+  .env.example                   환경 변수 예시 (P4-b Monitor RS_* 변수 문서화)
   package.json                   npm workspaces 루트 (단일 lockfile)
   blockchain/                    컨트랙트 워크스페이스 (@record-seal/blockchain)
     Dockerfile                   node:24-bookworm-slim 개발 이미지
@@ -125,6 +156,17 @@ record-seal (저장소 루트)
     migrations/001_initial_schema.sql  테이블 7종 (events uq, checkpoint NULLS NOT DISTINCT 등)
     migrate.ts                   커스텀 러너 — 파일당 트랜잭션·sha256 체크섬 가드·idempotent
     scripts/ensure-test-db.ts    record_seal_test 준비 + --migrate (파괴적 문 없음)
+  monitor/                       읽기 전용 체인 이벤트 Monitor (@record-seal/monitor, P4-b)
+    src/index.ts                 상시 폴링 루프 (재시작 체크포인트 복원·reorg 검사·우아 종료)
+    src/indexer.ts               runOnce — 증분 getLogs·events ON CONFLICT·체크포인트 원자 저장
+    src/projection.ts            requests_projection 재계산 (§8.3 규칙 + 비가역 가드)
+    src/outbox.ts                notification_outbox 드레인 (결정론적 notification_id, 채널 log)
+    src/config.ts backoff.ts notificationId.ts abi.ts log.ts  설정·순수함수·유틸
+    scripts/register-vault.ts    감시 vault 등록 (온체인 정책 조회·교차검증)
+    scripts/run-once.ts          1회 수집 러너 (점검·데모용)
+    scripts/verify-requests.ts   projection ↔ 온체인 전 필드 검증
+    scripts/demo-scenario.ts     데모 하니스 (31337 가드, 공개 테스트 계정)
+    test/                        단위+통합 테스트 (M01~M03, record_seal_test 가드)
   deployments/                   배포 매니페스트 — example만 커밋, 생성물은 무시 (D-020)
     local.example.json           로컬 매니페스트 예시
   .agents/skills/                Hardhat 공식 에이전트 스킬 (참고용)
@@ -132,7 +174,7 @@ record-seal (저장소 루트)
   docs/                          TASKS / PROGRESS / DECISIONS / ARCHITECTURE / SECURITY
 ```
 
-P4-b~P7에서 `backend/`, `monitor/`, `portal/`, `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조).
+P4-c~P7에서 `backend/`, `portal/`, `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조).
 
 ## 개발 규칙 요약
 

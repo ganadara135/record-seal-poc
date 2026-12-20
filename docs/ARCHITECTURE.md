@@ -1,4 +1,4 @@
-# ARCHITECTURE — Record Seal 컨트랙트 설계 (P2)
+# ARCHITECTURE — Record Seal 컨트랙트 설계 + DB/Monitor (P2·P4)
 
 계획서 §3(실행 정책/불변 조건), §4(인터페이스)의 구현 문서. 코드가 기준이며, 변경 시 이 문서를 갱신한다.
 
@@ -161,12 +161,52 @@ requestId  = 0x2d1f977211ea99a3b953eac15d9c75194cbb5a9baaf0825b09227d39f49dbe1a
 - events 수집은 `INSERT ... ON CONFLICT DO NOTHING`. reorg로 다른 block_hash면 새 행 — canonical 여부는 projection 재계산으로 판단(§5.1 6항).
 - 민감한 값(개인키·토큰·개인정보·알림 시드)은 어떤 테이블에도 저장하지 않는다(§5.3).
 
-### 8.3 projection 규칙 초안 (P4-b Monitor 구현 대상)
+### 8.3 projection 규칙 (P4-b 구현 완료 — monitor/src/projection.ts)
 
-- `RequestCreated` → 행 생성(status=pending, requester/recipient/amount/nonce/expires_at/action_hash는 이벤트 args 기준)
-- `RequestAcknowledged` → status=acknowledged + ack_at 기록
+- `RequestCreated` → 행 생성(status=pending, requester/recipient/amount/nonce/expires_at/action_hash는 이벤트 args 기준). **주의: 이 이벤트는 Registry가 emit**하므로 로그 주소는 registry고, vault 컬럼·vaults 조인에는 args의 vault 주소를 사용한다.
+- `RequestAcknowledged` → status=acknowledged + ack_at 기록(COALESCE — 최초 ACK 고정)
 - `RequestVetoed` → status=vetoed (비가역)
 - `RequestConsumed`·`VaultTransferExecuted` → status=executed (비가역)
+- **비가역 가드**: 상태 순위 pending(0) < acknowledged(1) < vetoed/executed(2) — 재스캔·순서 역전으로도 후퇴하지 않는다(`STATUS_RANK`).
 - `last_event_block` = 해당 요청에 반영된 마지막 이벤트 블록 — 재시작/재스캔 경계
-- 실제 실행 검증은 컨트랙트 재읽기(getRequest/canExecute) — 캐시로 자금 실행을 승인하지 않는다(§5.1 8항)
-- 알림 ID: 이벤트 키(chain_id, contract_address, block_hash, tx_hash, log_index)에서 결정론적 파생 — 중복 전달에도 논리적 발송 1회(§5.1 7항)
+- 실제 실행 검증은 컨트랙트 재읽기(getRequest/canExecute) — 캐시로 자금 실행을 승인하지 않는다(§5.1 8항). `monitor/scripts/verify-requests.ts`가 이 원칙의 검증 도구다.
+- 알림 ID: 이벤트 키(chain_id, contract_address, block_hash, tx_hash, log_index)에서 결정론적 파생 — 중복 전달에도 논리적 발송 1회(§5.1 7항). 수식: `"0x" + sha256("record-seal:v1:" + chainId|contract|blockHash|txHash|logIndex)`.
+
+---
+
+## 9. P4-b — Monitor (monitor/)
+
+계획서 §5.1의 구현. **읽기 전용 서비스**다: 프로덕션 코드에 개인키 import와 트랜잭션 전송 경로가 물리적으로 존재하지 않으며(의존성이 viem+pg뿐 — D-026), 감사 확인·거부는 지갑에서 직접 서명한다. 결정 근거: DECISIONS D-026~D-031.
+
+### 9.1 구성 요소
+
+| 모듈 | 책임 |
+|---|---|
+| `src/index.ts` | 상시 폴링 루프 — 기동 시 체크포인트 복원·reorg 검사, SIGINT/SIGTERM 우아 종료, 오류 시 지수 백오프 재시도 |
+| `src/indexer.ts` | `runOnce`(증분 스캔 1회) — 스캔 범위 `checkpoint.last_block+1−overlap` ~ `head−confirmations`, 5000블록 청크 `getLogs`, decode → events `ON CONFLICT DO NOTHING` → **신규 삽입 행만** projection/outbox 적용 → 체크포인트 저장(전부 단일 트랜잭션) |
+| `src/projection.ts` | §8.3 규칙 + `STATUS_RANK` 비가역 가드 |
+| `src/outbox.ts` | `drainOutbox` — pending & available_at≤now(LIMIT 100), 채널 `log`(stdout JSON 1줄) 발송, 실패 시 attempts+1·백오프, 10회 초과 `failed`, 시도는 `notification_delivery`에 기록 |
+| `src/backoff.ts` | `computeBackoffDelay`(base 1s, 상한 60s)·`splitBlockRange` — 순수함수, 단위 테스트 |
+| `src/notificationId.ts` | 결정론적 알림 ID 파생(§8.3 수식) |
+| `src/config.ts` | RS_* 환경 변수 — 어떤 경로로도 개인키를 읽지 않는다 |
+
+체크포인트는 체인당 단일 전역 행(`contract_address NULL`)이고, 이벤트·프로젝션·outbox·체크포인트 저장이 한 트랜잭션으로 커밋된다 — "체크포인트는 진행됐는데 이벤트가 유실"되는 중간 상태가 없다.
+
+### 9.2 재시작·reorg·복구 (M01/M03)
+
+- **재시작(M01)**: 체크포인트가 DB에 있으므로 프로세스 재기동은 같은 시작점 재계산으로 귀착된다 — overlap(기본 10블록) 재스캔 후 UNIQUE 키가 중복을 흡수한다. 애플리케이션 로직이 아니라 스키마 제약이 "0 중복"을 보장한다.
+- **reorg(D-030)**: 체크포인트 블록 해시 대조 → 불일치 시 reorg 이후 events 삭제, 체크포인트 리셋, 전체 이벤트 재생으로 projection 재구축(M03의 rebuild와 동일 경로).
+- **DB 초기화 복구(M03)**: 테이블 TRUNCATE 후 `vaults.from_block`부터 재인덱싱하면 동일한 projection 재구축 — 테스트는 `record_seal_test` 가드(`monitor/test/guard.ts`) 안에서만 수행(D-024).
+
+### 9.3 운영 스크립트 (scripts/)
+
+| 스크립트 | 용도 |
+|---|---|
+| `register-vault.ts` | 온체인에서 정책(vault/policyId/reviewDelay/maxValidity)을 읽어 매니페스트와 교차검증 후 `chain_configs`+`vaults` UPSERT. from_block은 기존 값을 낮추지 않는다 |
+| `run-once.ts` | 시작 점검 → 체크포인트/reorg 검사 → runOnce → outbox 드레인 → 요약 1회 수행 후 종료(데모·점검용. 상시 폴링은 `src/index.ts`) |
+| `verify-requests.ts` | projection ↔ 온체인 `getRequest` 전 필드 + actionHash 재검증, PASS/FAIL 리포트, 실패 시 exit 1 |
+| `demo-scenario.ts` | 데모 하니스 — chainId 31337 가드 + 공개 테스트 계정만 사용(프로덕션 경로 아님) |
+
+### 9.4 compose 서비스
+
+`compose.dev.yaml`의 `monitor`: hardhat과 동일 이미지·볼륨, `command: node src/index.ts`, postgres `service_healthy` 의존, **포트 미노출**(HTTP 서버가 아님), `restart: unless-stopped`. 환경 변수(RS_*)는 .env.example «P4» 섹션과 동기화되어 있다.

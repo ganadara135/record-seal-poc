@@ -405,3 +405,156 @@ docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/database -e 
 docker compose -f compose.yaml -f compose.dev.yaml exec -T postgres psql -U record_seal -d record_seal -c "\dt"
 docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat test
 ```
+
+---
+
+## 2026-12-20 — P4-b Monitor (인덱서 + outbox + 검증) 완료
+
+### 1. 구현 범위
+
+- `monitor/` 워크스페이스 신규 (`@record-seal/monitor`): viem + pg, 읽기 전용 — 프로덕션 코드에 개인키 import·트랜잭션 전송 경로가 물리적으로 없음(의존성 수준 강제, D-026). 루트 workspaces + Dockerfile COPY + 루트 `monitor`/`monitor:check`/`monitor:test` 스크립트 별칭.
+- `monitor/src/` (프로덕션):
+  - `config.ts` — RS_* 환경 변수(문서화: .env.example «P4»), 개인키 미읽음.
+  - `abi.ts` — registry/vault/monitor 최소 ABI, `normalizeAddress`(D-025 소문자), `onchainStatusToProjection`.
+  - `backoff.ts` — `computeBackoffDelay`(base 1s·상한 60s 지수 백오프), `splitBlockRange`(5000블록 청크 분할) — 둘 다 순수함수.
+  - `notificationId.ts` — `deriveNotificationId` = "0x"+sha256("record-seal:v1:"+5-tuple), 결정론적(D-028).
+  - `indexer.ts` — `startupCheck`(RPC·chainId·컨트랙트 코드·감시 vault), `loadWatchedVaults`, 체크포인트 로드/저장(단일 전역 행, events/outbox와 같은 트랜잭션 커밋), `detectReorg`/`handleReorg`(블록 해시 비교 → 삭제 + projection 전체 재생, D-030), `runOnce`(증분 스캔 → decode → events ON CONFLICT DO NOTHING → 신규 행만 projection/outbox 적용 → 체크포인트 저장).
+  - `projection.ts` — §8.3 상태 규칙 + `STATUS_RANK` 비가역 가드(pending<acknowledged<vetoed/executed)로 재스캔 후퇴 방지(D-029). RequestCreated는 Registry가 emit하므로 vault 조인은 이벤트 args의 vault 주소 사용.
+  - `outbox.ts` — `drainOutbox`: pending & available_at≤now, LIMIT 100, 채널 'log'(JSON 1줄) 발송, 실패 시 attempts+1·백오프, 10회 초과 시 failed, 모든 시도 notification_delivery 기록.
+  - `index.ts` — 상시 폴링 루프(재시작 시 체크포인트 복원 + reorg 검사, SIGINT/SIGTERM 우아 종료).
+- `monitor/scripts/`: `register-vault.ts`(온체인 정책 조회·교차검증 후 chain_configs+vaults UPSERT), `verify-requests.ts`(projection↔온체인 getRequest 전 필드 + actionHash 재검증, 실패 시 exit 1), `run-once.ts`(시작점검→수집→드레인→요약 1회), `demo-scenario.ts`(데모 하니스 — chainId 31337 가드, 공개 테스트 계정).
+- `monitor/test/`: `guard.ts`(assertTestDatabase — record_seal_test만 허용, resetMonitorTables), `unit.test.ts`(백오프/분할/notificationId/정규화/상태 매핑/가드 19건), `monitor.test.ts`(통합 — 자체 배포 하니스, M01~M03 4건).
+- `compose.dev.yaml` — `monitor` 서비스(hardhat 동일 이미지·볼륨, `node src/index.ts`, postgres service_healthy 의존, 포트 미노출, restart unless-stopped, D-031).
+- 문서: TASKS «P4», DECISIONS D-026~D-031, ARCHITECTURE §9, README.
+
+### 2. 검증 실행 기록 (컨테이너, 전부 실측)
+
+환경: 체인이 재시작된 상태(block 0)였으므로 컨트랙트를재배포하고 매니페스트를 재생성했다.
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor hardhat npx tsc --noEmit
+→ 0 오류 (exit 0)   ← monitor 워크스페이스 typecheck (src+scripts+test)
+
+docker compose ... run --rm -w /app/database -e DATABASE_URL=...record_seal hardhat node scripts/ensure-test-db.ts --migrate
+→ skip: 데이터베이스 record_seal_test 이미 존재 / skip: 001_initial_schema.sql (이미 적용됨)   exit=0
+
+docker compose ... run --rm -w /app/monitor -e DATABASE_URL=...record_seal_test -e RS_RPC_URL=http://hardhat:8545 \
+  hardhat node --test test/
+→ 단위 19건 + 통합 4건 (M01/M02/M03): tests 23, pass 23, fail 0   exit=0
+  (npm test 스크립트 — node --test "test/*.test.ts" — 동일 결과, exit 0)
+```
+
+M01~M03 매핑(통합 테스트 단정):
+
+| 기준 | 검증 방법 | 결과 |
+|---|---|---|
+| M01 재시작 캐치업 0 중복 | runOnce 재실행(체크포인트 overlap 10블록 재스캔) → `newEvents=0`, events/outbox 행 수 불변(9/9). 백오프 순수함수 단위 테스트 별도 | PASS |
+| M02 동일 이벤트 2회 스캔 | RequestCreated(A) events 1행 + outbox 1행 조인, notification_id 전역 유일(count DISTINCT = count 전체), 2회 스캔 후 카운트 불변 | PASS |
+| M03 TRUNCATE 후 재인덱싱 | projection 스냅샷 → 가드 재확인 후 TRUNCATE(0행 확인) → 체크포인트 없음 상태에서 배포 블록부터 재인덱싱 → events 수 동일 + projection 행 단위 deepEqual + 체크포인트 복구. 가드 단위 테스트(메인 DB 거부 3건) 별도 | PASS |
+
+라이브 데모 (메인 DB record_seal, 시나리오 A=acknowledged / B=vetoed / C=executed):
+
+```
+docker compose ... run --rm -w /app/blockchain hardhat npx hardhat ignition deploy ignition/modules/RecordSeal.ts --network localhost
+→ RecordSealRegistry - 0x95401dc811bb5740090279Ba06cfA8fcF6113778
+  RecordSealVault    - 0x998abeb3E57409262aE5b751f60747921B33613E
+
+docker compose ... run --rm -w /app/blockchain hardhat npm run export-manifest
+→ OK: 매니페스트 생성 — /app/deployments/local.json (policyId 0x2e10...6319, reviewDelay=120, maxValidity=3600)
+
+docker compose ... run --rm -w /app/monitor -e DATABASE_URL=...record_seal -e RS_RPC_URL=http://hardhat:8545 \
+  hardhat node scripts/register-vault.ts /app/deployments/local.json
+→ vault 등록 완료: chain=31337 registry=0x9540...3778 vault=0x998a...3613e
+  정책 스냅샷: policyId=0x2e10...6319 reviewDelay=120s maxValidity=3600s
+
+docker compose ... run --rm -w /app/monitor -e RS_RPC_URL=http://hardhat:8545 hardhat node scripts/demo-scenario.ts
+→ 예치: 1000000000000000000 wei → vault
+  A 요청+ACK: 0x3c59...216b / B 요청+veto: 0xd2d0...9a7 / C 요청+ACK+실행: 0xc4bf...8849 (검토시간 120s 경과 후 execute success)
+
+docker compose ... run --rm -w /app/monitor -e DATABASE_URL=...record_seal -e RS_RPC_URL=http://hardhat:8545 \
+  hardhat node scripts/run-once.ts
+→ 시작 점검 완료: chainId=31337, 감시 vault 1건
+  runOnce 완료: 블록 0~81 스캔, 신규 이벤트 7건 / outbox log 채널 7건 발송(delivered)
+  (C execute 블록 82 = head → confirmations=1로 미확정 — hardhat_mine 1블록 채굴 후 2회차)
+→ 2회차: runOnce 완료: 블록 0~82 스캔, 신규 이벤트 2건 (RequestConsumed + VaultTransferExecuted)
+  요약: events=9 projection=3 outbox(delivered/pending)=9/0
+
+# 중복 0 확인 — 동일 명령 2회 추가 실행:
+→ 체크포인트: last_block=82 / runOnce 완료: 블록 73~82 스캔, 신규 이벤트 0건
+  요약: ... 신규=0 발송=0 재시도=0 실패=0 | events=9 projection=3 outbox(delivered/pending)=9/0  (×2, 불변)
+
+docker compose ... run --rm -w /app/monitor -e DATABASE_URL=...record_seal -e RS_RPC_URL=http://hardhat:8545 \
+  hardhat node scripts/verify-requests.ts
+→ PASS 0x3c59...216b / PASS 0xd2d0...9a7 / PASS 0xc4bf...8849
+  검증 요약: 전체 3건, 통과 3건, 실패 0건   (status/vault/requester/recipient/amount/nonce/expiresAt/actionHash 전부 온체인 일치)
+
+psql 최종 상태 (record_seal):
+→ requests_projection: 0x3c59 acknowledged(amount 0.5e18, nonce 1, blk 76)
+                       0xd2d0 vetoed(0.25e18, nonce 2, blk 78)
+                       0xc4bf executed(0.1e18, nonce 3, blk 82)
+→ notification_outbox: delivered 9 / notification_delivery: delivered 9 / pending 0
+→ indexer_checkpoints: last_block=82, last_block_hash=0x7cbbaa...f47d9
+
+docker compose -f compose.yaml -f compose.dev.yaml up -d monitor
+→ record-seal-monitor-1 Started (postgres healthy 대기 후 기동)
+→ 로그: 시작 점검 완료 → 체크포인트 복원: last_block=82 (overlap 10블록 재스캔) → runOnce 0건 반복 폴링
+
+# 회귀:
+docker compose ... run --rm hardhat npx hardhat test
+→ 26 passing (22 solidity, 4 nodejs)   exit=0
+docker compose ... run --rm -w /app/packages/sdk hardhat npx tsc --noEmit  → exit 0
+docker compose ... run --rm -w /app/database hardhat npx tsc --noEmit      → exit 0
+docker compose ... run --rm -w /app/monitor hardhat npm run check          → exit 0
+docker compose ... run --rm -w /app/monitor ... hardhat npm test           → tests 23, pass 23, fail 0
+```
+
+### 3. 편차 및 중간 수정 기록 (실측)
+
+1. **abitype tuple 파싱 quirk**: 이 버전(1.2.3)의 human-readable ABI 파서가 `tuple(...)` 반환 형식을 거부("Invalid ABI parameter") — 괄호 튜플 `(필드 형식, ...)` 형식으로 교체(`src/abi.ts`, 주석 명시). 컨테이너에서 양 형식을 대조 실측.
+2. **RequestCreated는 Registry가 emit**: 처음에 vault ABI로 디코드하려다 실패 — 이벤트는 registry 주소에서 emitted되고 `vault`는 indexed arg다. projection의 vault 컬럼·vaults 조인은 args.vault를 쓰도록 수정(`src/projection.ts` 주석). 데모 스크립트·통합 테스트도 registry ABI로 디코드.
+3. **체크포인트 clamp 제거**: "전역 최소 시작 블록보다 체크포인트가 앞당기면 복귀" 로직이 체크포인트를 0으로 만들어 매 폴링마다 전체 재스캔하는 문제를 실측으로 발견 → 제거. 이제 체크포인트가 있으면 항상 overlap 재스캔만 수행(증분 의미 유지).
+4. **confirmations와 head 블록**: execute tx가 head 블록(82)에 있어 confirmations=1 기준 미확정 → `hardhat_mine`으로 1블록 채굴 후 수집. 운영에서는 기본값 1 유지(P6에서 safe/finalized 상향 검토).
+5. **`node --test test/` 미동작**: 인자가 모듈 경로로 해석되어 MODULE_NOT_FOUND → `"test/*.test.ts"` 글롭으로 교체(`monitor/package.json`).
+6. **체인 재시작 대응**: 시작 시점이 block 0(구 배포 주소 stale)이라 ignition 재배포(`--network localhost` — `hardhatMainnet`은 in-process라 부적합) 후 export-manifest 재생성. 구 매니페스트 주소와 신규 주소가 달라 register-vault가 신규 주소를 등록.
+7. **viem parseEventLogs 타입 quirk**: 이 버전 반환 타입에 args/eventName이 없음 — 런타임에는 있으므로 cast workaround(`src/indexer.ts` 주석 명시).
+8. **문서 오타**: DECISIONS 추가분에서 비한글 문자 혼입 4건 발견 → 즉시 수정, non-Korean 문자 스캔 0건 확인.
+
+### 4. 남은 위험 / 참고
+
+- **P4-c 연결 지점**: API는 monitor가 쓴 DB만 읽는다 — 조회 패턴은 ARCHITECTURE §8·§9 및 아래 «P4-c 인터페이스 메모» 참조. monitor 상태 노출은 `indexer_checkpoints.last_block` vs `eth_blockNumber` lag + outbox pending/failed count가 핵심 지표.
+- reorg 경로는 로컬 1초 블록에서 실측하지 못함(발생 불가) — 코드 경로는 M03의 rebuild와 동일. Sepolia(P6)에서 재검증 필요.
+- outbox 기본 채널은 'log'(stdout JSON)다 — 외부 알림(웹훅/이메일)은 P5 이후 범위.
+- `RS_CHAIN_ID`는 경고만 하고 진행(읽기 전용이라 하드 가드 없음) — Sepolia 전환 시 RPC URL과 함께 설정.
+- 현재 `record-seal-hardhat-1`, `record-seal-postgres-1`, `record-seal-monitor-1` 모두 up 상태 유지.
+
+### 5. P4-c 인터페이스 메모 (Read API 구현 시 참조)
+
+- **조회 모델**: `requests_projection`이 유일한 read model이다 — 목록/상세 모두 이 테이블에서 조회하고, 원장 증빙은 `events`(chain_id, contract_address, block_number, log_index 순), 알림 상태는 `notification_outbox`/`notification_delivery`. registry_address가 필요하면 `vaults` 조인(§8 스키마).
+- **filter 패턴**: 체인별 목록 `WHERE chain_id=$1`, vault별 `WHERE chain_id=$1 AND vault=$2`, 상태별 `WHERE chain_id=$1 AND status=$3` — 보조 인덱스(P4-a)가 이미 커버.
+- **모니터 상태**: `GET /api/v1/monitor`는 ① `indexer_checkpoints`(last_block)와 RPC head의 차이, ② outbox `pending`/`failed` 카운트, ③(선택) 컨테이너 헬스를 조합. monitor 프로세스 자체의 liveness는 compose `docker compose ps monitor`/healthcheck로 대체 가능(P4-c에서 healthcheck 추가 검토).
+- **쓰기 없음**: API는 SELECT만 — 감사 확인·거부는 지갑에서 직접(계획서 §5.3). DB 계정 권한 분리는 P7 운영 과제.
+
+### 재현 명령 (P4-b 전체)
+
+```powershell
+cd C:\works\localLLM\sas
+# 0) 체인이 비어 있으면 재배포 + 매니페스트
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/blockchain hardhat npx hardhat ignition deploy ignition/modules/RecordSeal.ts --network localhost
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/blockchain hardhat npm run export-manifest
+
+# 1) typecheck + 테스트 (record_seal_test 전용)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor hardhat npx tsc --noEmit
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/database -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal hardhat node scripts/ensure-test-db.ts --migrate
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal_test -e RS_RPC_URL=http://hardhat:8545 hardhat npm test
+
+# 2) 라이브 데모 (메인 DB record_seal)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal -e RS_RPC_URL=http://hardhat:8545 hardhat node scripts/register-vault.ts /app/deployments/local.json
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor -e RS_RPC_URL=http://hardhat:8545 hardhat node scripts/demo-scenario.ts
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal -e RS_RPC_URL=http://hardhat:8545 hardhat node scripts/run-once.ts   # ×2 (중복 0 확인)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal -e RS_RPC_URL=http://hardhat:8545 hardhat node scripts/verify-requests.ts
+
+# 3) 상시 모니터 서비스 + 회귀
+docker compose -f compose.yaml -f compose.dev.yaml up -d monitor
+docker compose -f compose.yaml -f compose.dev.yaml logs monitor --tail 10
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat test
+```

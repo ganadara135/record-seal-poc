@@ -168,3 +168,45 @@
 - **정규화**: 주소는 0x 소문자 hex로 저장(비교·조인 안정성, 표시 시 재계산), bytes32/해시는 char(66), 금액은 numeric(78,0) — uint256 최대치(78자리) 정확 저장.
 - **상태 열**: CHECK 제약으로 값 집단 고정 — projection: pending/acknowledged/vetoed/executed, outbox: pending/delivered/failed. Expired는 파생 상태라 저장하지 않는다(컨트랙트와 동일).
 - **민감정보**: 어떤 테이블에도 개인키·토큰·개인정보·알림 시드를 저장하지 않는다(계획서 §5.3). DB는 복구 가능한 인덱스이며 진실 공급원은 온체인이다.
+
+---
+
+# P4-b 결정 (2026-12-20)
+
+## D-026 — monitor 워크스페이스: 읽기 전용 원칙과 의존성
+
+- **결정**: 루트 npm workspaces에 `monitor` 추가 (`@record-seal/monitor`). 프로덕션 의존성은 `viem`(RPC/이벤트 디코드) + `pg`(저장) 둘뿐이며, **프로덕션 코드(src/, scripts/run-once.ts 등)에 개인키 import와 트랜잭션 전송 경로가 물리적으로 존재하지 않는다** — 지갑 라이브러리를 의존성에 넣지 않는 것 자체가 강제 장치다. 감사 확인·거부 등 쓰기 작업은 지갑(포털/CLI)에서 직접 서명한다(계획서 §5.3).
+- **스크립트 예외**: `scripts/demo-scenario.ts`와 `test/monitor.test.ts`는 Hardhat 기본 공개 mnemonic 테스트 계정을 사용한다 — 둘 다 chain ID 31337 가드를 통과하지 못하면 즉시 중단하며, 프로덕션 경로와 디렉터리 수준으로 분리(test는 `monitor/test/`).
+- **버전quirk 2건** (주석으로 코드에 명시): ① abitype 1.2.3이 human-readable `tuple(...)` 반환 형식을 거부 — 괄호 튜플 `(필드 형식, ...)` 형식을 사용(`src/abi.ts`). ② 이 viem 버전의 `parseEventLogs` 반환 타입에 `args`/`eventName`이 없다 — 런타임에는 있으므로 cast workaround(`src/indexer.ts`).
+- **이유**: AGENTS.md 보안 설계 "Monitor/API는 읽기 권한 중심"을 의존성 수준에서 기계적으로 보장한다.
+
+## D-027 — 수집 모델: 단일 전역 체크포인트 + overlap 재스캔 + 확인 블록
+
+- **결정**: 체크포인트는 체인당 1행(`contract_address NULL`, D-025). 스캔 시작 = `checkpoint.last_block + 1 − restartOverlapBlocks`(기본 10), 끝 = `head − confirmations`(기본 1). `getLogs`는 5000블록 청크로 분할(Provider 한도 초과 방지, `splitBlockRange` 순수함수). 스캔 범위 상한을 `head − confirmations`로 두어 미확정 블록을 인덱싱하지 않는다.
+- **재시작 동작**(M01): 체크포인트는 DB에 있으므로 재시작 = 새 프로세스가 같은 시작점을 재계산 — overlap 구간을 재스캔하고 `events`의 UNIQUE(D-025) + `ON CONFLICT DO NOTHING`으로 중복을 흡수한다. 체크포인트 저장은 events/projection/outbox와 **같은 DB 트랜잭션**에서 커밋해 "저장됐는데 수집이 유실"되는 상태를 만든지 않는다.
+- **시작 블록**: 체크포인트가 없으면 `max(RS_FROM_BLOCK, min(vaults.from_block))` — vault 추가 등록이 기존 체크포인트를 당기거나 밀지 않는다(데모 중 0으로clamp되는 버그를 발견·제거).
+- **백오프**: 폴링/RPC 오류 재시도는 지수 백오프(`computeBackoffDelay`, base 1s·상한 60s, 순수함수로 단위 테스트).
+- **이유**: 계획서 §5.1 1·2항(getLogs 폴링·증분 수집). "0 중복"은 애플리케이션 로직이 아니라 DB 제약으로 보장해 테스트가 스키마 불변성에 의존한다.
+
+## D-028 — 중복 제거 경로: events UNIQUE + 결정론적 notification_id (M02)
+
+- **결정**: `notification_id = "0x" + sha256("record-seal:v1:" + chainId|contract|blockHash|txHash|logIndex)` — 이벤트 위치 5-tuple에서 결정론적으로 파생(`deriveNotificationId`). `notification_outbox.notification_id`의 UNIQUE 제약이 1가지 논리적 발송을 보장한다. outbox 워커는 `pending AND available_at <= now`를 LIMIT 100씩 드레인하며, 기본 채널은 `log`(JSON 1줄/알림 — stdout 구조화 로그)다.
+- **재시도**: 발송 실패 시 `attempts+1` + 백오프로 `available_at` 지연, `MAX_ATTEMPTS=10` 도달 시 `failed`. 모든 시도는 `notification_delivery`에 기록(감사 추적).
+- **이유**: 계획서 §5.1 5항·§5.2. 같은 이벤트를 두 번 스캔해도 events 1행/outbox 1행(M02 테스트) — 알림 ID가 이벤트 위치의 함수이므로 파생 시점·프로세스와 무관하다.
+
+## D-029 — projection 재계산: §8.3 규칙 + STATUS_RANK 비가역 가드
+
+- **결정**: projection은 이벤트 스트림으로부터만 재계산한다. 상태 갱신은 순위 가드(pending 0 < acknowledged 1 < vetoed/executed 2)로 **단조 상승**만 허용 — 재스캔·순서 역전으로도 vetoed/executed가 pending/acknowledged로 되돌아가지 않는다(`STATUS_RANK`, 단위 테스트). ack 시각은 `COALESCE`로 최초 ACK 고정. `RequestCreated`는 Registry가 emit하므로 로그 주소가 registry이며, projection의 vault 컬럼·vaults 조인에는 **이벤트 args의 vault 주소**를 사용한다(통합 테스트에서 이 차이를 발견·수정).
+- **이유**: 계획서 §8.3 상태 규칙의 기계적 적용. "체인은 되돌아가지 않는다"는 불변식을 인덱서에도 동일하게 적용 — 컨트랙트 상태와 projection이 재스캔 후에도 어긋나지 않는다(M03이 이를 증명).
+
+## D-030 — reorg 처리: 블록 해시 비교 + TRUNCATE 후 재구축
+
+- **결정**: 시작 시 체크포인트 블록의 해시를 체인과 비교(`detectReorg`) — 다르면 `handleReorg`가 reorg 블록 이후 events를 삭제하고 체크포인트를 리셋한 뒤, 남은 전체 이벤트를 `(block_number, log_index)` 순으로 재생해 `requests_projection`을 TRUNCATE 후 재구축한다.
+- **이유**: 계획서 §5.1 6항(정합성: 재구성 가능하면 OK). 로컬 1초 블록 환경에서는 reorg가 사실상 발생하지 않지만(실측 없음), 코드는 mainnet/Sepolia(P6) 전제를 따라야 한다. 전체 재생은 PoC 규모에서 단순하고 M03과 동일한 코드 경로를 재사용한다.
+
+## D-031 — 테스트 전략: record_seal_test 격리 + 자체 배포 하니스 (M01~M03)
+
+- **결정**: 통합 테스트(`monitor/test/monitor.test.ts`)는 ① `assertTestDatabase` 가드로 `record_seal_test`가 아니면 어떤 SQL도 실행하지 않는다(M03 요건 — 메인 DB 거부 단위 테스트 별도), ② 자기 컨트랙트를 viem으로 직접 배포한다(reviewDelay=2n으로 실행 경로 단축, Hardhat 체인 시계는 tx 사이 정지하므로 sleep+더미 tx 필요 — sdk scenario.ts 패턴). 단정값은 요청 tx receipts의 이벤트 args에서 직접 얻는다.
+- **커버리지**: M01 = runOnce 재실행(overlap 재스캔) 후 events/outbox 행 수 불변 + 백오프 순수함수 단위 테스트, M02 = events 1행/outbox 1행/notification_id 전역 유일, M03 = TRUNCATE 후 배포 블록부터 재인덱싱 → projection 행 단위 동등 비교. 총 23건(단위 19 + 통합 4) 통과.
+- **compose monitor 서비스**: hardhat과 동일 이미지·볼륨 구성 재사용, `command: node src/index.ts`, postgres `service_healthy` 의존, 포트 미노출(HTTP 서버가 아님), `restart: unless-stopped`.
+- **이유**: AGENTS.md "복구 테스트는 생성한 테스트 DB에서만" — TRUNCATE 기반 M03이 메인 DB에서 실행되는 것을 가드 2중(스크립트+테스트)으로 차단.
