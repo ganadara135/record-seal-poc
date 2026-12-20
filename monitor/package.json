@@ -1,0 +1,21 @@
+{
+  "name": "@record-seal/monitor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Record Seal 독립 Monitor — 온체인 이벤트 수집·projection·알림 outbox (읽기 전용: 개인키 없음, 트랜잭션 전송 없음)",
+  "scripts": {
+    "monitor": "node src/index.ts",
+    "check": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "pg": "^8.23.1",
+    "viem": "^2.58.14"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "typescript": "~6.0.3"
+  }
+}

@@ -7,7 +7,8 @@
   "workspaces": [
     "blockchain",
     "packages/sdk",
-    "database"
+    "database",
+    "monitor"
   ],
   "engines": {
     "node": ">=22.13.0"
@@ -18,6 +19,9 @@
     "node": "npm run node --workspace @record-seal/blockchain",
     "scenario": "npm run scenario --workspace @record-seal/sdk",
     "migrate": "npm run migrate --workspace @record-seal/database",
-    "ensure-test-db": "npm run ensure-test-db --workspace @record-seal/database"
+    "ensure-test-db": "npm run ensure-test-db --workspace @record-seal/database",
+    "monitor": "npm run monitor --workspace @record-seal/monitor",
+    "monitor:check": "npm run check --workspace @record-seal/monitor",
+    "monitor:test": "npm run test --workspace @record-seal/monitor"
   }
 }

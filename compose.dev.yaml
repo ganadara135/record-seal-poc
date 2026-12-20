@@ -4,7 +4,8 @@
 #
 # P1: 로컬 RPC 노드를 호스트 localhost에만 노출한다.
 # P4-a: postgres 서비스 추가 (계획서 §7 서비스명, §9 포트 미노출).
-#       api/monitor/portal/nginx 서비스는 이후 단계(P4-b~P7)에서 추가한다.
+# P4-b: monitor 서비스 추가 — 읽기 전용 이벤트 수집 루프 (계획서 §5.1/§7).
+#       api/portal/nginx 서비스는 이후 단계(P4-c~P7)에서 추가한다.
 
 services:
   hardhat:
@@ -12,6 +13,36 @@ services:
       # 로컬 Hardhat RPC — 호스트 127.0.0.1:8545 (chain ID 31337)
       # 외부 노출 금지: 바인딩을 127.0.0.1로 한정한다.
       - "127.0.0.1:8545:8545"
+
+  monitor:
+    # hardhat 서비스와 동일한 개발 이미지를 재사용한다 (기본 이미지명 record-seal-hardhat:latest,
+    # Dockerfile·빌드 컨텍스트도 동일 — 빌드 캐시 공유).
+    # 읽기 전용: 개인키 없음, 트랜잭션 전송 없음 (monitor/src/index.ts 참조).
+    build:
+      context: .
+      dockerfile: blockchain/Dockerfile
+    image: record-seal-hardhat
+    command: node src/index.ts
+    working_dir: /app/monitor
+    volumes:
+      # hardhat 서비스와 동일한 마운트 구성 (소스 bind mount, node_modules named volume)
+      - ./:/app
+      - node_modules:/app/node_modules
+    init: true
+    environment:
+      RS_RPC_URL: http://hardhat:8545
+      RS_CHAIN_ID: "31337"
+      # 컨테이너 네트워크 기준 postgres 접속 — 로컬 PoC 전용 고정 값 (.env.example «P4»)
+      DATABASE_URL: postgres://record_seal:record_seal@postgres:5432/record_seal
+      RS_POLL_INTERVAL_MS: "1000"
+      RS_CONFIRMATIONS: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      hardhat:
+        condition: service_started
+    restart: unless-stopped
+    # 호스트 포트 미노출 — Monitor는 HTTP 서버가 아니다 (계획서 §9).
 
   postgres:
     image: postgres:16-alpine
