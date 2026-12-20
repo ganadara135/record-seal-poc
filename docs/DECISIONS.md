@@ -210,3 +210,66 @@
 - **커버리지**: M01 = runOnce 재실행(overlap 재스캔) 후 events/outbox 행 수 불변 + 백오프 순수함수 단위 테스트, M02 = events 1행/outbox 1행/notification_id 전역 유일, M03 = TRUNCATE 후 배포 블록부터 재인덱싱 → projection 행 단위 동등 비교. 총 23건(단위 19 + 통합 4) 통과.
 - **compose monitor 서비스**: hardhat과 동일 이미지·볼륨 구성 재사용, `command: node src/index.ts`, postgres `service_healthy` 의존, 포트 미노출(HTTP 서버가 아님), `restart: unless-stopped`.
 - **이유**: AGENTS.md "복구 테스트는 생성한 테스트 DB에서만" — TRUNCATE 기반 M03이 메인 DB에서 실행되는 것을 가드 2중(스크립트+테스트)으로 차단.
+
+---
+
+# P4-c 결정 (2026-12-20)
+
+## D-032 — SSE 연기: P4는 JSON 폴링, 스트리밍은 P5 (Portal)에서 추가
+
+- **결정**: 계획서 §5.2의 `/api/v1/events`는 P4-c에서 **JSON 폴링 엔드포인트**(필터+페이지네이션)로만 구현한다. SSE(`text/event-stream`) 스트림은 P5(Portal)에서 추가한다 — P5는 outbox 알림 소비 경로(구독→화면 갱신)와 함께 설계하며, 그 때 SSE 엔드포인트(예: `/api/v1/events/stream`)를 병행 추가한다.
+- **이유**: P4 인수 기준은 "조회 + 복구"이고 SSE는 Portal UX 최적화다. 폴링 엔드포인트의 쿼리·응답 스키마는 그대로 유지되므로 P5에서 스트림 추가가 호환성 파괴 없이 가능하다.
+- **P5 연결 지점**: `buildApp()`의 라우트 등록부에 SSE 핸들러 추가, CORS는 D-037의 `RS_API_CORS_ORIGIN`에 Portal dev origin만 열면 된다.
+
+## D-033 — 페이지네이션: offset 방식 채택 (cursor 연기)
+
+- **결정**: `/api/v1/requests`·`/api/v1/events`는 `limit`(기본 50, 상한 200 클램프)+`offset` 방식. 응답에 `total`을 함께 반환한다.
+- **이유**: PoC 데이터 규모(수천 이벤트)에서 offset의 성능 열위는 무의미하고, `total` 기반 페이지 표시가 Portal에 유리하다. 정렬은 결정론적으로 고정했다 — requests: `created_at_block DESC, request_id ASC`, events: `block_number DESC, log_index DESC` — offset 흔들림(중복/유실) 방지. 커서 페이지네이션은 데이터 규모가 커진 P7 이후 재검토.
+
+## D-034 — 워크스페이스 간 코드 중복 허용 (log.ts·guard.ts 복사)
+
+- **결정**: `backend/src/log.ts`는 `monitor/src/log.ts`를, `backend/test/guard.ts`는 `monitor/test/guard.ts`를 **복사**한다. `packages/shared` 공통 패키지는 만들지 않는다.
+- **이유**: 공유 패키지 1개 도입을 위해 워크스페이스·빌드·Dockerfile COPY 레이어·lockfile 결합을 추가하는 것은 이 규모에서 과하다. 두 파일은 각자 진화할 수 있고(로그 포맷·가드 대상 테이블이 다름), 동기화 의도는 양쪽 주석에 명시했다. 중복이 부담스러워지는 시점(P7 운영 문서화 때)에 추출을 재검토한다.
+
+## D-035 — rate limit: @fastify/rate-limit 대신 고정 창 자체 구현
+
+- **결정**: `backend/src/rateLimit.ts` — per-IP 고정 창 카운터(분당 기본 120, `RS_RATE_LIMIT_PER_MIN`), `/api/*`에만 적용(health는 무제한 — 프로브 대상), 초과 시 429 + `rate_limited`, 표준 헤더 `RateLimit-Limit/Remaining/Reset` 발급. 버킷은 프로세스 메모리(Map), 10,000개 초과 시 만료 항목 스윕.
+- **이유**: 계획서 §5.3의 "rate limit" 요건을 의존성 최소로 충족 — 플러그인 1개(의존 트리 수십 패키지) 대신 약 60줄. 단일 인스턴스 로컬 PoC에서 외부 스토어(Redis)는 불필요. 멀티 인스턴스(P7 이후)에서는 인스턴스별 한도로 동작하므로 그 때 교체한다.
+- **한계 명시**: 인스턴스 재시작 시 카운터 리셋, 분 경계가 아닌 "요청 도착 기준 60초 창" — PoC 보호장치 목적에 충분.
+
+## D-036 — 쿼리 파라미터 정책: 알려진 파라미터 검증, 미지 파라미터는 무시
+
+- **결정**: 알려진 쿼리 파라미터(chainId/vault/status/limit/offset)의 값이 잘못되면 400(`invalid_query`/`invalid_address`). **알 수 없는 파라미터는 무시하고 200**을 반환한다.
+- **이유**: 클라이언트(Portal)가 future 호환을 위해 임의의 메타데이터 파라미터를 보내도 파괴되지 않는다(관대함 원칙). 반면 알려진 파라미터의 오타는 조용히 빈 결과를 주는 것보다 400이 디버깅에 낫다. 주소는 대소문자 무관 입력받아 소문자로 정규화에 사용(EIP-55 혼합 표기 허용 — `0x` 접두어는 소문자 고정).
+
+## D-037 — CORS: 기본 same-origin, 설정 시 origin 목록 허용
+
+- **결정**: `RS_API_CORS_ORIGIN`(쉼표 목록) 미설정 시 CORS 헤더를 발급하지 않는다(same-origin만). 설정 시 목록 내 origin에만 `Access-Control-Allow-Origin` + `Vary: Origin`을 발급한다. preflight(OPTIONS) 핸들러는 두지 않는다 — P4 API는 GET만 있으므로 simple request로 충분.
+- **이유**: 기본 닫힘(보수적). P5 Portal dev(Vite, http://localhost:5173)에서 열 때는 compose의 주석 처리된 env를 해제한다. credentials는 허용하지 않는다(API에 인증 쿠키가 없음).
+
+## D-038 — 포트 정책: 컨테이너 0.0.0.0 바인드, 호스트 127.0.0.1:3000 한정
+
+- **결정**: API 프로세스는 `API_HOST=0.0.0.0`(기본값 — 컨테이너 네트워크 수신), compose.dev.yaml은 `"127.0.0.1:3000:3000"`으로 호스트 loopback에만 노출.
+- **이유**: hardhat(8545)·postgres(미노출)와 동일한 dev 노출 정책 계승. P7 운영에서는 nginx 리버스 프록 후면 배포(계획서 §7)이므로 컨테이너 바인드는 유지하고 노출만 프록시가 담당한다.
+
+## D-039 — 읽기 전용 강제: src 스캔 테스트 (test/ 하니스 제외)
+
+- **결정**: `backend/test/readonly.test.ts`가 `backend/src/*.ts`를 스캔해 INSERT/UPDATE...SET/DELETE/TRUNCATE/CREATE|DROP|ALTER TABLE/GRANT|REVOKE 패턴과 개인키 환경 변수 읽기(`env.*PRIVATE_KEY`) 부재를 단정한다. 쓰기 쿼리가 있는 `test/guard.ts`·시드는 하니스이므로 스캔 대상에서 제외.
+- **이유**: 계획서 §5.2 "API는 읽기 전용"을 문서가 아닌 기계적 가드로 고정 — future 변경이 쓰기 경로를 추가하면 테스트가 실패한다. D-026(의존성 수준 강제)의 보강: viem은 RPC 읽기만 쓰지만 pg는 임의 SQL이 가능하므로 소스 스캔이 필요하다.
+
+## D-040 — backend healthcheck: node fetch one-liner (curl 부재)
+
+- **결정**: compose `backend` 서비스 healthcheck는 `node -e "fetch('http://127.0.0.1:3000/health/live')..."` one-liner.
+- **이유**: 개발 이미지(node:24-bookworm-slim 계열)에 curl/wget이 없다 — 이미 포함된 node의 내장 fetch로 대체한다(의존성 0). hardhat 서비스의 `healthcheck-rpc.mjs` 패턴과 동일한 철학.
+
+## D-041 — 인수 데모의 DB 초기화: down -v 대신 DROP/CREATE DATABASE
+
+- **결정**: P4 인수 데모("API 중단 및 DB 초기화 후 독립 기록 복원")에서 DB 초기화는 `docker compose down -v` 대신 `exec -T postgres psql -c "DROP DATABASE record_seal WITH (FORCE); CREATE DATABASE record_seal;"`로 수행한다.
+- **이유**: ① `down -v`는 pgdata 볼륨까지 삭제해 **체인 상태까지 함께 초기화된다**(실측 — down -v 후 eth_blockNumber가 0x0, 컨트랙트 재배포+매니페스트 재생성 필요). 인수 시나리오의 범위는 "DB 초기화"이지 전체 스택 재구성이 아니다. ② DROP/CREATE는 체인·컨트랙트 상태를 보존해 "온체인이 진실 공급원" 증빙에 집중할 수 있다. ③ WITH (FORCE)로 접속 중인 monitor/backend 커넥션을 끊고, 두 서비스는 새 커넥션으로 자동 복구한다.
+- **관측 기록**: DROP 시 monitor는 pg의 `terminating connection due to administrator command` 오류로 **프로세스 종료**되었다(미처리 pool error 이벤트) — `restart: unless-stopped`가 자동 재시작해 복구했다(D-042).
+
+## D-042 — monitor의 강제 접속 종료 미처리 오류: P4-c 범위에서 수정하지 않고 기록
+
+- **관측**: D-041의 `DROP DATABASE ... WITH (FORCE)` 중 monitor의 유휴 pool 커넥션이 서버측 강제 종료되면서 pg 클라이언트가 `error` 이벤트를 방출 — monitor는 우아한 백오프 대신 프로세스가 종료됐다(`throw er; // Unhandled 'error' event`). compose의 `restart: unless-stopped`가 수 초 내 자동 재시작해 DB 복구 후 폴링을 재개했고, 데이터 정합성은 영향받지 않았다(체크포인트·UNIQUE 키로 복구, 데모 5단계에서 재확인).
+- **결정**: P4-c는 backend 워크스페이스만 수정하는 범위이므로 monitor 코드를 건드리지 않는다. 우아 처리(pool `error` 리스너 추가)는 P5~P8(운영-hardening) 과제 기록으로 남긴다 — 현재 compose 재시작 정책이 실제 복구 경로로 동작함이 실측 확인됐다.
+- **영향**: "DB 장애 → monitor 중단 → 자동 재시작 → 복구"가 사실상의 복구 경로다. docs/PROGRESS.md «P4-c» 데모 표에 관측 결과로 기록.

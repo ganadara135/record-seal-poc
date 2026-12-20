@@ -58,13 +58,13 @@
 
 ---
 
-## P4 — PostgreSQL + Monitor + API (1/4–1/7) 🔶 진행 중 (P4-a·P4-b 완료 2026-12-20)
+## P4 — PostgreSQL + Monitor + API (1/4–1/7) ✅ 완료 (2026-12-20)
 
-**인수 기준**: API 중단 및 DB 초기화 후 독립 기록 복원.
+**인수 기준**: API 중단 및 DB 초기화 후 독립 기록 복원. → **통과 (2026-12-20)** — P4-c 인수 데모에서 API 중단·DB DROP/CREATE 후 migrate + register-vault(from_block 0) + run-once로 events 9/projection 3 완전 복원, verify-requests 3/3 PASS. 상세: docs/PROGRESS.md «P4-c»
 
 - [x] database/migrations 스키마 — P4-a: 테이블 8종(chain_configs, vaults, events, requests_projection, indexer_checkpoints, notification_outbox, notification_delivery + 러너용 schema_migrations), 커스텀 러너 `database/migrate.ts`(파일당 트랜잭션·sha256 체크섬 가드·idempotent), `database/scripts/ensure-test-db.ts`(record_seal_test 격리 + --migrate), compose `postgres` 서비스(postgres:16-alpine, 호스트 포트 미노출, healthcheck) — 상세: docs/PROGRESS.md «P4-a», 의사결정 D-021~D-025
 - [x] Monitor — P4-b: `monitor` 워크스페이스(viem+pg, 읽기 전용 — 개인키 없음/트랜잭션 전송 없음), getLogs 증분 폴링(5000블록 청크 분할)·체크포인트(재시작 overlap 10블록 재스캔)·events ON CONFLICT 중복 제거·projection(§8.3 규칙)·outbox(결정론적 notification_id, channel 'log')·reorg 감지/canonical 재구성, 등록/검증/1회수집/데모 스크립트, compose `monitor` 서비스 — M01~M03 테스트 23건 통과, 상세: docs/PROGRESS.md «P4-b», 의사결정 D-026~D-031
-- [ ] Read API (Fastify) — /health, /api/v1/networks|vaults|requests|monitor (읽기 전용)
+- [x] Read API (Fastify) — P4-c: `backend` 워크스페이스(`@record-seal/backend`, fastify+pg+viem, 읽기 전용 — SELECT만 실행, 쓰기 경로 물리 부재를 src 스캔 테스트로 강제), GET /health/live·/health/ready(DB+마이그레이션+RPC, RPC 미설정 시 'skipped')·/api/v1/networks·/vaults/:address(정책+요청 요약+live 잔고)·/requests(필터+offset 페이지네이션, limit≤200)·/requests/:id(이벤트 이력 조인)·/monitor/status(체크포인트 lag+outbox 요약+최근 발송)·/events(JSON 폴링), rate limit(분당 120/IP 고정 창)+URL 길이 상한(414)+구조화 오류 `{error:{code,message}}`, compose `backend` 서비스(127.0.0.1:3000 한정) — inject 테스트 20건 통과, SSE는 P5로 연기(D-032), 상세: docs/PROGRESS.md «P4-c», 의사결정 D-032~D-042
 
 ---
 
@@ -113,4 +113,4 @@
 
 ### 우선 개발 순서
 
-P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20), P2 완료(2026-12-20), P3 완료(2026-12-20), P4-a 완료(2026-12-20), P4-b 완료(2026-12-20). 다음: **P4-c Read API**.
+P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20), P2 완료(2026-12-20), P3 완료(2026-12-20), P4 완료(2026-12-20, P4-a·P4-b·P4-c). 다음: **P5 Portal**.

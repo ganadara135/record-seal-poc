@@ -210,3 +210,48 @@ requestId  = 0x2d1f977211ea99a3b953eac15d9c75194cbb5a9baaf0825b09227d39f49dbe1a
 ### 9.4 compose 서비스
 
 `compose.dev.yaml`의 `monitor`: hardhat과 동일 이미지·볼륨, `command: node src/index.ts`, postgres `service_healthy` 의존, **포트 미노출**(HTTP 서버가 아님), `restart: unless-stopped`. 환경 변수(RS_*)는 .env.example «P4» 섹션과 동기화되어 있다.
+
+---
+
+## 10. Read API (`backend/`)
+
+P4-c에서 추가. 계획서 §5.2의 조회 API를 **읽기 전용**으로 구현한다 — SELECT만 실행하며 쓰기 경로가 소스에 물리적으로 존재하지 않는 것을 src 스캔 테스트로 강제한다(D-039). 감사 확인·거부는 지갑에서 직접 서명하므로 API에는 쓰기 엔드포인트가 없다(계획서 §5.3).
+
+### 10.1 라우트 (전부 GET)
+
+| 라우트 | 소스 | 비고 |
+|---|---|---|
+| `/health/live` | — | 프로세스 alive + uptime. rate limit 예외(프로브 대상) |
+| `/health/ready` | DB + RPC | `schema_migrations` 적용 여부 + `eth_blockNumber`. RPC 미설정 시 `skipped`. 실패 시 503 + 항목별 상세 |
+| `/api/v1/networks` | `chain_configs` | chainId·name·mode·explorerUrl 목록 |
+| `/api/v1/vaults/:address` | `vaults` + `requests_projection` + RPC | 정책 + 요청 상태별 요약 + live `balanceWei`(실패 시 null) |
+| `/api/v1/requests` | `requests_projection` | chainId/vault/status 필터, offset 페이지네이션(limit 기본 50·상한 200), `total` 반환 |
+| `/api/v1/requests/:id` | `requests_projection` ⋈ `events` | char(66)=0x+64hex 검증, 이벤트 이력은 블록·log_index 순 |
+| `/api/v1/monitor/status` | `indexer_checkpoints` + `notification_outbox`/`notification_delivery` + RPC | lag(head−last_block), pending/failed/delivered, 최근 발송 5건 |
+| `/api/v1/events` | `events` | chainId/contract/블록 범위 필터, 동일 페이지네이션 |
+
+오류는 전부 `{error:{code,message}}` 구조화(JSON), 거부 이벤트는 WARN 로그(개인키·토큰 절대 출력 안 함). rate limit은 per-IP 고정 창(분당 120, D-035)으로 `/api/*`에만 적용 — 초과 시 429 + `RateLimit-Limit/Remaining/Reset` 헤더. URL 길이 상한 초과 시 414.
+
+### 10.2 구현 파일
+
+| 파일 | 역할 |
+|---|---|
+| `src/app.ts` | `buildApp()` — 라우트·오류 핸들러·CORS(D-037)·URL 길이 상한 등록. P5의 SSE 추가 지점 |
+| `src/index.ts` | 부팅: DB 연결·RPC 점검 로그 → listen(`API_HOST:API_PORT`). SIGINT/SIGTERM 우아 종료 |
+| `src/config.ts` | `DATABASE_URL`·`RS_RPC_URL`·`RS_CHAIN_ID`·`API_PORT`·`RS_RATE_LIMIT_PER_MIN`·`RS_API_CORS_ORIGIN` 파싱(.env.example «P4-c» 동기화) |
+| `src/rateLimit.ts` | 고정 창 카운터(메모리 Map, 10,000버킷 초과 시 스윕) — 순수 로직, 단위 검증은 api.test.ts |
+| `src/errors.ts` | 오류 코드 상수 + `sendError` 헬퍼 |
+| `src/log.ts` | 모니터 포맷 복사(D-034) — JSON 1줄 stdout |
+| `test/api.test.ts` | inject 기반 18건 — 전 라우트 + 가드 동작. **`record_seal_test` 가드 필수**(`test/guard.ts`) |
+| `test/readonly.test.ts` | src 스캔 가드 2건 — 쓰기 SQL 문·개인키 env 읽기 부재 단정 |
+
+### 10.3 배포 구성
+
+- compose `backend` 서비스: hardhat과 동일 이미지(Dockerfile에 `COPY backend/package.json` 레이어 추가), `command: node src/index.ts`, postgres·hardhat 의존, `"127.0.0.1:3000:3000"` loopback 한정 노출(D-038), healthcheck는 node fetch one-liner(D-040), `restart: unless-stopped`.
+- **복구 절차와 결합**: DB가 초기화된 상태에서도 API는 `/health/ready`가 503으로 이를 정확히 드러내고, monitor의 재인덱싱(from_block 0)만으로 데이터가 복원된다 — P4 인수 데모에서 실측(§«P4-c» 데모 표). API 재기동은 선택 사항이고 데이터 복원과 독립적이다.
+
+### 10.4 한계 (의도된 범위 축소)
+
+- SSE 스트림 없음 — JSON 폴링으로 대체, P5에서 추가(D-032).
+- rate limit은 단일 인스턴스 메모리(D-035), DB 계정 권한 분리는 P7 과제(현재는 소스 스캔으로 강제).
+- 인증 없음 — 공개 읽기 전용. 쓰기(감사 확인·거부)는 지갑 경계에만 존재.

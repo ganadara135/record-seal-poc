@@ -558,3 +558,145 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d monitor
 docker compose -f compose.yaml -f compose.dev.yaml logs monitor --tail 10
 docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat test
 ```
+
+---
+
+# P4-c — Read API (Fastify) + P4 최종 인수 데모 (2026-12-20)
+
+**범위**: 계획서 §5.2 Read API 라우트 전부 구현 + §8 P4 인수 기준("API 중단 및 DB 초기화 후 독립 기록 복원") 실측 통과. 의사결정 D-032~D-042, 아키텍처 §10.
+
+### 1. 구현 내용
+
+- **`backend/` 워크스페이스 신규** (`@record-seal/backend`): fastify ^5.12.10 + pg + viem. `src/config.ts`(환경 변수 파싱·검증), `src/log.ts`(모니터 포맷 복사, D-034), `src/errors.ts`(구조화 오류 `{error:{code,message}}`), `src/rateLimit.ts`(per-IP 고정 창, D-035), `src/app.ts`(`buildApp()` — 모든 라우트), `src/index.ts`(부팅: DB/RPC 점검 → listen).
+- **라우트** (전부 GET, 읽기 전용):
+  | 라우트 | 동작 |
+  |---|---|
+  | `/health/live` | 프로세스 alive — 200 + uptime |
+  | `/health/ready` | DB 연결 + `schema_migrations` 적용 + RPC `eth_blockNumber`(미설정 시 `skipped`) — 하나라도 실패 시 503 `not_ready` + 항목별 상세 |
+  | `/api/v1/networks` | `chain_configs` 전체 (RPC head는 실시간 병기) |
+  | `/api/v1/vaults/:address` | vault 행 + 정책 + 요청 요약(count/status별) + `balanceWei`(RPC live, 실패 시 null) |
+  | `/api/v1/requests` | chainId/vault/status 필터 + offset 페이지네이션(limit 기본 50, 상한 200 클램프), `total` 반환, 정렬 `created_at_block DESC, request_id ASC` |
+  | `/api/v1/requests/:id` | char(66) 검증(0x+64hex) + projection + 이벤트 이력(`events` 조인, 로그 순서) |
+  | `/api/v1/monitor/status` | 체크포인트 lag(head−last_block) + outbox pending/failed/delivered + 최근 발송 5건 |
+  | `/api/v1/events` | 이벤트 목록(chainId/contract/block 범위 필터 + 동일 페이지네이션), 정렬 `block_number DESC, log_index DESC` |
+- **가드**: rate limit(분당 120/IP, `RS_RATE_LIMIT_PER_MIN`) → 429 + `RateLimit-*` 헤더; URL 길이 상한 → 414 `uri_too_long`; 알려진 파라미터 오류 → 400, 미지 파라미터 무시(D-036); CORS 기본 미발급(D-037); **읽기 전용 src 스캔 테스트**(D-039) — `test/readonly.test.ts`가 `src/*.ts`에 쓰기 SQL 문·개인키 env 읽기 부재를 단정.
+- **배선**: 루트 package.json workspaces + `api`/`api:check`/`api:test` 별칭, `blockchain/Dockerfile`에 `COPY backend/package.json`, compose.dev.yaml `backend` 서비스(이미지 재사용, `node src/index.ts`, `"127.0.0.1:3000:3000"` 한정 노출 D-038, node fetch healthcheck D-040, `restart: unless-stopped`), `.env.example` «P4-c» 섹션.
+- **테스트**: `test/api.test.ts` inject 기반 18건 + `test/readonly.test.ts` 2건 — 전부 `record_seal_test` 가드(`test/guard.ts`, monitor 패턴 복사) 통과 후에만 실행.
+
+### 2. 검증 명령과 결과 (실측, 전부 컨테이너 내 실행)
+
+```
+# 0) lockfile 갱신 (fastify 5.12.10 등 추가) 후 이미지 rebuild + 스택 초기화
+npm install
+docker compose -f compose.yaml -f compose.dev.yaml build
+docker compose -f compose.yaml -f compose.dev.yaml down -v
+docker compose -f compose.yaml -f compose.dev.yaml up -d postgres hardhat
+→ down -v로 체인까지 초기화됨을 발견(eth_blockNumber=0x0) → D-041: 재배치는 DB만 초기화하는 방식으로 데모 구성
+
+# 1) 체인 재구축 (down -v 대응)
+docker compose ... run --rm -w /app/blockchain hardhat npx hardhat ignition deploy ignition/modules/RecordSeal.ts --network localhost
+docker compose ... run --rm -w /app/blockchain hardhat npm run export-manifest
+docker compose ... run --rm -w /app/monitor -e DATABASE_URL=...record_seal -e RS_RPC_URL=http://hardhat:8545 hardhat node scripts/register-vault.ts /app/deployments/local.json
+→ registry 0x5fbdb2315678afecb367f032d93f642f64180aa3 / vault 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512
+docker compose ... run --rm ... hardhat node scripts/demo-scenario.ts
+→ A=0x5238...(acknowledged, 0.5e18, nonce 1) / B=0x3270...(vetoed, 0.25e18, nonce 2) / C=0xf6d0...(executed, 0.1e18, nonce 3)
+docker compose ... run --rm ... hardhat node scripts/run-once.ts   (+ evm_mine — confirmations=1로 head 블록 보류 quirk)
+docker compose ... run --rm ... hardhat node scripts/verify-requests.ts
+→ 3/3 PASS, events=9 / projection=3 / outbox delivered=9
+
+# 2) typecheck (4개 워크스페이스)
+docker compose ... run --rm -w /app/packages/sdk hardhat npx tsc --noEmit     → exit 0
+docker compose ... run --rm -w /app/database hardhat npx tsc --noEmit         → exit 0
+docker compose ... run --rm -w /app/monitor hardhat npx tsc --noEmit          → exit 0
+docker compose ... run --rm -w /app/backend hardhat npx tsc --noEmit          → exit 0
+
+# 3) 테스트
+docker compose ... run --rm -w /app/backend -e DATABASE_URL=...record_seal_test hardhat npm test
+→ tests 20, pass 20, fail 0   (api.test.ts 18 + readonly.test.ts 2)
+docker compose ... run --rm hardhat npx hardhat test
+→ 26 passing   (회귀 없음)
+docker compose ... run --rm -w /app/monitor -e DATABASE_URL=...record_seal_test -e RS_RPC_URL=http://hardhat:8545 hardhat npm test
+→ tests 23, pass 23, fail 0   (RS_RPC_URL 미설정 시 ECONNREFUSED — monitor 테스트는 RPC 필요)
+
+# 4) 엔드포인트 실사용 (호스트에서)
+docker compose -f compose.yaml -f compose.dev.yaml up -d backend
+curl http://127.0.0.1:3000/health/live                       → 200
+curl http://127.0.0.1:3000/health/ready                      → 200 ready (database ok / migrations ok / rpc ok)
+curl http://127.0.0.1:3000/api/v1/networks                   → 200 (chain 31337 + head)
+curl http://127.0.0.1:3000/api/v1/vaults/0xe7f1725e...512    → 200 (정책 + 요약 + balanceWei=900000000000000000)
+curl "http://127.0.0.1:3000/api/v1/requests?limit=2"         → 200 (total=3, 금액 10진 문자열)
+curl http://127.0.0.1:3000/api/v1/requests/0xf6d06ffd...28ded → 200 (C: executed, 이벤트 4건)
+curl http://127.0.0.1:3000/api/v1/monitor/status             → 200 (lag=1, outbox delivered=9, 최근 발송 5건)
+curl "http://127.0.0.1:3000/api/v1/events?limit=5"           → 200 (total=9)
+→ 8개 라우트 전부 200, 데이터 정합 확인
+```
+
+### 3. P4 최종 인수 데모 (계획서 §8: "API 중단 및 DB 초기화 후 독립 기록 복원")
+
+| 단계 | 수행 | 결과 (실측) |
+|---|---|---|
+| 1. API 중단 | `docker compose stop backend` | `curl http://127.0.0.1:3000/health/live` → **연결 거부** (중단 확인) |
+| 2. DB 초기화 | `exec -T postgres psql -c "DROP DATABASE record_seal WITH (FORCE); CREATE DATABASE record_seal;"` | 새 DB에 **테이블 0개** — 온체인만 남은 상태 (D-041 방식) |
+| 3. unhealthy 노출 | `docker compose up -d backend` → `curl /health/ready` | **503** `{"status":"not_ready","checks":{"database":{"status":"error","error":"Migrations not applied (schema_migrations missing)."},"rpc":{"status":"ok","blockNumber":"13"}}}` — 체인은 살아있고 DB만 없음이 정확히 드러남 |
+| 4. 독립 복원 | `migrate` + `ensure-test-db --migrate` + `register-vault` + `run-once` (from_block 0 전체 재스캔) | 블록 0~12 재수집 → **events=9 / projection=3 / outbox delivered=9, failed=0**; `verify-requests` → **3/3 PASS** (온체인 재검증); API 재기동 후 ready·requests 3건·events 9건 서빙 — **체인 재주입 없이 온체인 이벤트 재스캔만으로 복원** |
+| 5. 중단 중 수집 연속성 | backend 중단 상태에서 `evm_mine` 1블록 → backend 재기동 → `monitor/status` | monitor는 중단 없이 폴링 지속 — 체크포인트 12 → **13** 진행 확인, API가 복원 후 최신 head를 서빙 |
+
+**인수 기준 판정: 통과** — DB가 완전히 사라진 상태에서 온체인 이벤트 로그가 유일한 입력으로 기록을 재구축했고, projection·verify-requests가 동일 결과를 산출했다.
+
+### 4. 편차 및 중간 수정 기록 (실측)
+
+1. **`down -v`가 체인까지 초기화**: 재검증 중 down -v로 재기동하자 eth_blockNumber=0x0 — 컨트랙트 재배포·매니페스트 재생성 필요. → 인수 데모는 **DB만 초기화**(D-041)하는 방식으로 전환, 체인 보존 상태에서의 복원을 증빙.
+2. **monitor의 강제 접속 종료 크래시**: `DROP DATABASE ... WITH (FORCE)` 중 monitor가 pg `terminating connection due to administrator command` 미처리 오류로 종료 → `restart: unless-stopped`가 수 초 내 자동 복구(D-042). 우아한 pool error 처리는 운영 hardening(P7) 과제.
+3. **TS 오류 3건 수정 후 통과**: 첫 tsc에서 타입 오류 3건(응답 타입 캐스트 등) → 수정 후 0 오류. 테스트도 대소문자 혼합 주소 케이스 1건 실패(정규화 누락) → `0x` 접두어 소문자 고정 + hex 소문자 정규화로 수정.
+4. **CJK 혼입 수정**: 작성 중 DECISIONS.md·app.ts 주석에 한중일 문자·베트남어 어절 혼입 발견 → 즉시 수정, non-Korean 문자 스캔 0건 확인(P4-b 관행 계승).
+5. **fastify deprecation 경고**: `disableRequestLogging` 최상위 옵션이 fastify@6에서 제거 예정 경고(FSTDEP023) — 동작에는 영향없음, fastify 6 업그레이드 시 `logController`로 전환 검토(P7 의존성 관리 과제).
+6. **healthcheck는 node fetch**: 이미지에 curl이 없어 node 내장 fetch one-liner 사용(D-040) — compose `backend` healthcheck로 healthy 상태 확인.
+
+### 5. 남은 위험 / 참고
+
+- rate limit은 인스턴스 메모리 기반(재시작 시 리셋, 단일 인스턴스 가정, D-035) — 멀티 인스턴스는 P7 이후.
+- SSE 미구현 — `/api/v1/events` 폴링으로 대체, P5에서 스트림 추가(D-032).
+- DB 계정 권한 분리(읽기 전용 ROLE)는 미적용 — 현재는 소스 스캔 가드로 읽기 전용을 강제(D-039). 실제 DB 권한 분리는 P7 운영 과제.
+- `RS_API_CORS_ORIGIN` 미설정 시 same-origin만 — Portal dev 연동 시 설정 필요(D-037).
+- 현재 `record-seal-backend-1`(healthy), `record-seal-hardhat-1`(healthy), `record-seal-postgres-1`, `record-seal-monitor-1` 모두 up 상태 유지.
+
+### 6. P5 (Portal) 인터페이스 메모
+
+- **엔드포인트 매핑**: 목록 화면 → `/api/v1/requests`(필터+페이지, `total`로 페이지 표시), 상세 화면 → `/api/v1/requests/:id`(이벤트 이력 타임라인), 대시보드 지표 → `/api/v1/monitor/status`, 체인 선택기 → `/api/v1/networks`, 준비 상태 판단 → `/health/ready`.
+- **SSE 추가 지점**: `buildApp()`(backend/src/app.ts) 라우트 등록부에 `/api/v1/events/stream` 핸들러 추가 — 폴링 쿼리·응답 스키마 재사용 가능(D-032).
+- **CORS**: Portal dev(Vite) origin을 compose backend env의 `RS_API_CORS_ORIGIN`에 추가(D-037).
+- **쓰기 경로는 의도적으로 없음**: 감사 확인·거부는 지갑 서명(포털에서 지갑 연동 시 viem 지갑으로 직접 tx) — API를 통하지 않는다(계획서 §5.3).
+
+### 재현 명령 (P4-c 전체)
+
+```powershell
+cd C:\works\localLLM\sas
+# 0) 설치 + rebuild + 스택 기동
+npm install
+docker compose -f compose.yaml -f compose.dev.yaml build
+docker compose -f compose.yaml -f compose.dev.yaml up -d postgres hardhat
+
+# 1) typecheck + 테스트
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/backend hardhat npx tsc --noEmit
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/database -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal hardhat node scripts/ensure-test-db.ts --migrate
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/backend -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal_test hardhat npm test
+
+# 2) 데이터 준비 (체인 비어 있을 때만): ignition deploy → export-manifest → register-vault → demo-scenario → run-once (P4-b 재현 명령 참조)
+
+# 3) API 서비스 + 확인
+docker compose -f compose.yaml -f compose.dev.yaml up -d backend
+curl http://127.0.0.1:3000/health/ready
+curl "http://127.0.0.1:3000/api/v1/requests?limit=5"
+
+# 4) 인수 데모 (DB만 초기화 → 복원, D-041)
+docker compose -f compose.yaml -f compose.dev.yaml stop backend
+docker compose -f compose.yaml -f compose.dev.yaml exec -T postgres psql -U record_seal -d postgres -c "DROP DATABASE record_seal WITH (FORCE); CREATE DATABASE record_seal;"
+docker compose -f compose.yaml -f compose.dev.yaml up -d backend
+curl http://127.0.0.1:3000/health/ready   # → 503 not_ready (migrations missing)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/database -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal hardhat node scripts/migrate.ts
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal -e RS_RPC_URL=http://hardhat:8545 hardhat node scripts/register-vault.ts /app/deployments/local.json
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal -e RS_RPC_URL=http://hardhat:8545 hardhat node scripts/run-once.ts
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal -e RS_RPC_URL=http://hardhat:8545 hardhat node scripts/verify-requests.ts   # → 3/3 PASS
+curl http://127.0.0.1:3000/health/ready   # → 200 ready
+curl "http://127.0.0.1:3000/api/v1/requests"   # → 복원된 3건
+```

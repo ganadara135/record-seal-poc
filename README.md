@@ -9,7 +9,7 @@
 - 아키텍처: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | 위협 모델: [docs/SECURITY.md](./docs/SECURITY.md)
 - 에이전트 지침: [AGENTS.md](./AGENTS.md)
 
-**현재 상태: P4-b(Monitor — 인덱서 + outbox + 검증) 완료** — 읽기 전용 체인 이벤트 수집 루프(증분 폴링·체크포인트·reorg 복구), M01~M03 테스트 23건 통과, compose `monitor` 서비스 동작, 라이브 데모(요청→ACK/거부/실행 3시나리오 수집+온체인 검증 3/3 PASS) 검증됨. 컨트랙트 테스트 26 passing 유지. Read API(P4-c)와 Sepolia 배포(P6)는 아직 진행하지 않았다.
+**현재 상태: P4 완료 (P4-a DB 스키마 + P4-b Monitor + P4-c Read API)** — 읽기 전용 Fastify API(`backend/`, SELECT만 실행, 테스트 20건 통과)와 P4 최종 인수 데모("API 중단 및 DB 초기화 후 독립 기록 복원") 통과: DB DROP/CREATE 후에도 온체인 이벤트 재스캔만으로 events 9/projection 3 완전 복원, verify-requests 3/3 PASS. 컨트랙트 테스트 26 passing, monitor 테스트 23건 유지. 다음: P5(Portal).
 
 ## 요구 사항
 
@@ -106,6 +106,18 @@ docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor `
   -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal_test `
   -e RS_RPC_URL=http://hardhat:8545 hardhat npm test
 
+# 16) Read API (P4-c) — 읽기 전용 Fastify, 호스트 127.0.0.1:3000 한정
+docker compose -f compose.yaml -f compose.dev.yaml up -d backend
+curl.exe http://127.0.0.1:3000/health/ready
+# → {"status":"ready","checks":{...}}  (DB가 비어 있으면 503 not_ready — migrations missing)
+curl.exe "http://127.0.0.1:3000/api/v1/requests?limit=5"
+curl.exe http://127.0.0.1:3000/api/v1/monitor/status
+
+# 17) Read API 테스트 (record_seal_test 전용 + 읽기 전용 src 스캔 가드)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/backend `
+  -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal_test `
+  hardhat npm test
+
 # 중지
 docker compose -f compose.yaml -f compose.dev.yaml down
 # package-lock.json을 바꾼 경우 (named volume 재시딩 — pgdata 포함, 로컬 DB 전체 초기화):
@@ -119,6 +131,7 @@ docker compose -f compose.yaml -f compose.dev.yaml down -v
 | Hardhat RPC | http://127.0.0.1:8545 | 호스트 localhost 한정, chain ID 31337 |
 | RPC (컨테이너 내부) | http://hardhat:8545 | 이후 단계 서비스(Monitor/API)용 |
 | PostgreSQL (컨테이너 내부) | postgres://record_seal:record_seal@postgres:5432/record_seal | **호스트 포트 미노출** (계획서 §9) — 접속은 `exec -T postgres psql` |
+| Read API | http://127.0.0.1:3000 | 호스트 localhost 한정 (P4-c) — 읽기 전용 GET, rate limit 분당 120/IP |
 
 테스트 계정: Hardhat 기본 20개 (account[0] `0xf39f...2266`, 각 10000 ETH). **테스트 전용 계정이며 다른 네트워크에서 사용하면 안 된다.**
 
@@ -131,8 +144,8 @@ record-seal (저장소 루트)
   AGENTS.md                      에이전트 개발 지침
   Record-Seal-Ethereum-PoC-PLAN.md  추진 계획서 (기준 문서)
   compose.yaml                   공통 Compose (hardhat 서비스)
-  compose.dev.yaml               개발 오버라이드 (127.0.0.1:8545 노출 + postgres/monitor 서비스)
-  .env.example                   환경 변수 예시 (P4-b Monitor RS_* 변수 문서화)
+  compose.dev.yaml               개발 오버라이드 (127.0.0.1:8545/3000 노출 + postgres/monitor/backend 서비스)
+  .env.example                   환경 변수 예시 (P4 Monitor/API RS_* 변수 문서화)
   package.json                   npm workspaces 루트 (단일 lockfile)
   blockchain/                    컨트랙트 워크스페이스 (@record-seal/blockchain)
     Dockerfile                   node:24-bookworm-slim 개발 이미지
@@ -167,6 +180,12 @@ record-seal (저장소 루트)
     scripts/verify-requests.ts   projection ↔ 온체인 전 필드 검증
     scripts/demo-scenario.ts     데모 하니스 (31337 가드, 공개 테스트 계정)
     test/                        단위+통합 테스트 (M01~M03, record_seal_test 가드)
+  backend/                       읽기 전용 Read API (@record-seal/backend, P4-c)
+    src/app.ts                   buildApp() — 8개 GET 라우트 + 구조화 오류 + CORS
+    src/index.ts                 부팅(DB/RPC 점검 → listen) + 우아 종료
+    src/config.ts rateLimit.ts errors.ts log.ts  설정·rate limit·오류·로그
+    test/api.test.ts             inject 기반 20건 중 18건 (record_seal_test 가드)
+    test/readonly.test.ts        읽기 전용 src 스캔 가드 (쓰기 SQL·개인키 env 부재)
   deployments/                   배포 매니페스트 — example만 커밋, 생성물은 무시 (D-020)
     local.example.json           로컬 매니페스트 예시
   .agents/skills/                Hardhat 공식 에이전트 스킬 (참고용)
@@ -174,7 +193,7 @@ record-seal (저장소 루트)
   docs/                          TASKS / PROGRESS / DECISIONS / ARCHITECTURE / SECURITY
 ```
 
-P4-c~P7에서 `backend/`, `portal/`, `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조).
+P5~P7에서 `portal/`, `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조).
 
 ## 개발 규칙 요약
 
