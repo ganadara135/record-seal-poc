@@ -1,0 +1,158 @@
+# PROGRESS — Record Seal Ethereum PoC
+
+실제 실행한 명령과 결과, 통과/실패, 남은 위험, 다음 작업을 기록한다.
+(이 문서는 완료 상태의 근거다. 이전 대화만으로 완료 상태를 추정하지 않는다.)
+
+---
+
+## 2026-12-20 — P1 개발 환경 구축 완료
+
+### 0. 호스트 환경 확인
+
+| 확인 항목 | 명령 | 결과 |
+|---|---|---|
+| Docker | `docker version` | Desktop 4.96.3, Engine 29.9.2 (linux/amd64) ✅ |
+| Compose | `docker compose version` | v5.6.1 ✅ |
+| git | `git --version` | 2.56.1.windows.1 ✅ |
+| 호스트 Node | `node --version` | v26.13.0 (참고용 — 빌드/테스트는 컨테이너 Node 24 사용) |
+| npm | `npm.cmd --version` | 동작 확인. 단, PS 실행 정책으로 `npm.ps1` 차단 → 호스트에서는 `npm.cmd` 사용 |
+
+WSL 미사용 (Docker Desktop Hyper-V Linux 컨테이너).
+
+### 1. Hardhat 3 사양 확인 및 템플릿 검증
+
+- 공식 문서 확인: hardhat 3.25.0 (최신), Node >= 22.13.0 요구, 비대화형 초기화 `hardhat --init --template node-test-runner-viem`, 플러그인 `@nomicfoundation/hardhat-toolbox-viem` 5.x.
+- 임시 디렉터리에서 템플릿 생성 후 호스트에서 검증: `npx hardhat test` → **5 passing** (Solidity 3 + node:test 2). solc 0.8.39 다운로드/컴파일 성공.
+- 생성 의존성: hardhat ^3.25.0, @nomicfoundation/hardhat-toolbox-viem ^5.0.7, @nomicfoundation/hardhat-ignition ^3.1.11, typescript ~6.0.3, viem ^2.58.14, @types/node ^22.20.8, forge-std github v1.17.0.
+- solc 캐시 위치 확인: Windows `%LOCALAPPDATA%\hardhat-nodejs\Cache\compilers-v3\...`, Linux(컨테이너) `/root/.cache/hardhat-nodejs` → Dockerfile 빌드 단계에서 사전 캐싱하기로 결정.
+
+### 2. 프로젝트 스캐폴딩
+
+계획된 구조(계획서 §7)를 저장소 루트(C:\works\localLLM\sas)에 적용:
+
+- 생성: `AGENTS.md`(사용자 작성, 보존), `README.md`, `.gitignore`, `.gitattributes`, `.dockerignore`, `.env.example`, `compose.yaml`, `compose.dev.yaml`, `package.json`(workspaces), `blockchain/*`(package.json, hardhat.config.ts, tsconfig.json, Dockerfile), `blockchain/contracts/Counter.sol`, `blockchain/contracts/Counter.t.sol`, `blockchain/test/Counter.ts`, `blockchain/ignition/modules/Counter.ts`, `blockchain/scripts/check-node.ts`, `blockchain/scripts/healthcheck-rpc.mjs`, `.github/workflows/ci.yml`, `.agents/skills/hardhat*`(템플릿 스킬), `docs/TASKS.md`, `docs/PROGRESS.md`, `docs/DECISIONS.md`.
+- 템플릿의 `scripts/send-op-tx.ts`(OP 샘플)는 P1 범위에서 제외하고 제거 (DECISIONS D-010). 템플릿 `CLAUDE.md`는 루트 AGENTS.md로 대체.
+- `Record-Seal-OpenCode-Planning.zip`: 계획서+AGENTS.md 백업 사본. 추척 제외(state 미정 — 사용자 확인 필요).
+
+### 3. lockfile 생성 및 git+ssh 문제 해결
+
+- `npm.cmd install --package-lock-only`로 루트 lockfile 생성 (호스트에 node_modules 미설치 — 빌드는 컨테이너 전용).
+- **발견**: `forge-std` 의존성이 `"resolved": "git+ssh://git@github.com/..."`로 기록됨 (npm의 github 의존성 기본 해석). SSH 키가 없는 Docker 빌드/CI에서 실패할 위험.
+- **수정**: lockfile의 resolved를 `git+https://github.com/foundry-rs/forge-std.git#f3dae6e...`로 교체 (동일 커밋 해시). 이후 Docker 빌드에서 https_fetch 성공 확인.
+- JSON 유효성: Node로 파싱 검증 OK (PS 5.1 `ConvertFrom-Json`은 대용량 lockfile에서 오판 — Node 사용 권장).
+
+### 4. Docker 이미지 빌드
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml build hardhat
+```
+
+- 결과: **성공** — 이미지 `record-seal-hardhat:latest` (content size 232MB).
+- `npm ci` 성공 (forge-std https fetch), solc 0.8.39 다운로드 후 `hardhat build`로 샘플 컴파일 → solc 바이너리 이미지 캐싱 (`/root/.cache/hardhat-nodejs`).
+- 런타임 테스트에서 solc 재다운로드 없음 확인 (사전 캐싱 유효).
+- 참고: 컨테이너 npm은 install-script 승인 경고(esbuild postinstall)를 출력하지만 esbuild는 정상 동작 (컴파일 성공).
+
+### 5. 컨트랙트 테스트 (컨테이너)
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat test
+```
+
+```
+Compiled 2 Solidity files with solc 0.8.39 (evm target: osaka)
+
+Running Solidity tests
+  contracts/Counter.t.sol:CounterTest
+    ✔ test_InitialValue()
+    ✔ test_IncByZero()
+    ✔ testFuzz_Inc(uint8) (runs: 256)
+
+Running node:test tests
+  Counter
+    ✔ Should emit the Increment event when calling the inc() function
+    ✔ The sum of the Increment events should match the current value
+
+5 passing (3 solidity, 2 nodejs)
+```
+
+**통과**. named volume `record-seal_node_modules`가 이미지에서 최초 시드됨.
+
+### 6. typecheck (컨테이너)
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx tsc --noEmit
+```
+
+- 첫 실행: `scripts/check-node.ts` 9개 오류 — `eth_accounts`가 viem typed request union에 없고, 반환 타입 유니온으로 인해 인덱싱 타입 오류.
+- **수정**: `eth_accounts` 호출을 원시 JSON-RPC fetch로 교체 + `BigInt(chainId)` 비교 (viem `getChainId()`는 number 반환).
+- 재실행: **0 오류 (exit 0)**. 템플릿 테스트 파일은 최초부터 통과.
+
+### 7. 로컬 RPC 노드 검증
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml up -d hardhat
+docker compose -f compose.yaml -f compose.dev.yaml ps
+# record-seal-hardhat-1   Up (healthy)   127.0.0.1:8545->8545/tcp
+```
+
+호스트 → RPC 확인 (`Invoke-RestMethod`; PS 5.1에서 curl.exe -d 따옴표 깨짐 문제 있음):
+
+| 메서드 | 결과 |
+|---|---|
+| `eth_chainId` | `0x7a69` = **31337** ✅ (계획서 요구 체인 ID) |
+| `eth_blockNumber` | `0x0` ( genesis, 트랜잭션 없음) ✅ |
+| `eth_accounts` | 20개, account[0] `0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266` ✅ |
+
+컨테이너 내부 viem 스모크:
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml exec -T hardhat node scripts/check-node.ts
+# RPC         : http://127.0.0.1:8545
+# chainId     : 31337 (기대값 31337)
+# blockNumber : 0
+# accounts    : 20개
+# account[0]  : 0xf39f...2266 (10000 ETH)
+# OK: 로컬 RPC 노드 정상   (exit 0)
+```
+
+healthcheck(`scripts/healthcheck-rpc.mjs`)가 컨테이너를 healthy 상태로 판정함 확인 (logs에서 eth_blockNumber 폴링 확인).
+
+### 8. P1 인수 기준 대조
+
+| 기준 | 상태 |
+|---|---|
+| 새 PC에서 빌드 실행 | ✅ Docker 이미지 빌드 성공 (재현 명령: README «빠른 시작») |
+| 로컬 RPC | ✅ 127.0.0.1:8545, chain ID 31337, healthy |
+| 샘플 테스트 실행 | ✅ 5 passing (컨테이너) |
+| 문서 | ✅ README + docs/TASKS·PROGRESS·DECISIONS |
+| lockfile | ✅ package-lock.json (lockfileVersion 3, git+https resolved) |
+
+### 9. 남은 위험 / 참고 사항
+
+- **npm audit high 12건**: 전부 `zod <4.6.6`(Hardhat 종속 체인의 transitive) 관련. `npm audit fix --force`는 Hardhat 2로의 **다운그레이드**를 제안하므로 거부 (DECISIONS D-007). dev 도구 체인이며 런타임 노출 없음. hardhat 업데이트 시 재확인.
+- **CI workflow는 GitHub에서 미실행**: 원격 저장소가 아직 없음. 로컬 등가 명령(빌드/테스트/typecheck/RPC)은 전부 실행 완료. P7에서 실제 Actions 연결.
+- **이미지 빌드는 외부 네트워크 필요**: npm 레지스트리 + solc 다운로드 (빌드 1회분).
+- **호스트 Node 26 vs 컨테이너 Node 24**: 컨테이너가 기준. 호스트 Node는 부차적.
+- **PS 5.1 quirks**: `npm.ps1`/`npx.ps1` 실행 정책 차단(`npm.cmd` 사용), curl.exe JSON 따옴표 깨짐(Invoke-RestMethod 사용), `ConvertFrom-Json` 대용량 파일 오판(Node 사용).
+- `Record-Seal-OpenCode-Planning.zip` 추적 여부 미정 (사용자 확인).
+- RPC 노드는 이 시점에 컨테이너에서 실행 중 (`record-seal-hardhat-1`, healthy). 중지: `docker compose -f compose.yaml -f compose.dev.yaml down`.
+
+### 10. 다음 작업 (P2)
+
+- Registry/Vault 컨트랙트 구현 (계획서 §3~4): 위협 모델 → Registry → Vault → ACK 상태 전이 → 이벤트 → actionHash 규약 → Ignition 배포 모듈 → C01~C11 테스트.
+- 상세: docs/TASKS.md «P2».
+
+---
+
+## 재현 명령 (P1 전체)
+
+```powershell
+cd C:\works\localLLM\sas
+docker compose -f compose.yaml -f compose.dev.yaml config
+docker compose -f compose.yaml -f compose.dev.yaml build hardhat
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat test
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx tsc --noEmit
+docker compose -f compose.yaml -f compose.dev.yaml up -d hardhat
+docker compose -f compose.yaml -f compose.dev.yaml exec -T hardhat node scripts/check-node.ts
+docker compose -f compose.yaml -f compose.dev.yaml down
+```

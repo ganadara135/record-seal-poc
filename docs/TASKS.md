@@ -1,0 +1,114 @@
+# TASKS — Record Seal Ethereum PoC
+
+계획서(Record-Seal-Ethereum-PoC-PLAN.md §8) 기반의 단계별 작업 목록.
+상태 표시: `[x]` 완료 / `[~]` 진행 중 / `[ ]` 시작 전
+
+---
+
+## P1 — 개발 환경 구축 (12/21–12/23) ✅ 완료
+
+**인수 기준**: 새 PC에서 빌드/로컬 RPC/샘플 테스트 실행 가능; 문서와 lockfile 존재.
+
+- [x] Git 저장소 초기화 — `.gitignore`, `.gitattributes`(LF 정규화), `.dockerignore`
+- [x] 호스트 환경 확인 — Docker Desktop 4.96.3 (Engine 29.9.2), Compose v5.6.1, git 2.56.1, 호스트 Node 26.13.0 (참고용; 빌드는 컨테이너 Node 24)
+- [x] Hardhat 3 공식 템플릿(`node-test-runner-viem`) 기반 스캐폴드 — hardhat 3.25.0, hardhat-toolbox-viem 5.0.7, solc 0.8.39, TypeScript 6.0.3, viem 2.58.14, forge-std v1.17.0
+- [x] npm workspaces 루트 + `blockchain` 워크스페이스, 단일 lockfile (`package-lock.json`, lockfileVersion 3)
+- [x] 샘플 컨트랙트 `Counter.sol` + Solidity 테스트(forge-std) + viem/node:test 테스트
+- [x] Dockerfile (`node:24-bookworm-slim`) — npm ci + solc 이미지 사전 캐싱 + 샘플 컴파일
+- [x] `compose.yaml`(공통) + `compose.dev.yaml`(개발: 127.0.0.1:8545 한정 노출) — `hardhat` 서비스 dual-purpose (up=RPC 노드, run --rm=일회성 명령)
+- [x] `.env.example` — P1 필수 변수 없음, Sepolia 변수는 P6용 주석 플레이스홀더
+- [x] RPC 스모크 스크립트 `scripts/check-node.ts` (viem) + healthcheck `scripts/healthcheck-rpc.mjs`
+- [x] CI smoke workflow `.github/workflows/ci.yml` 작성 — 로컬 등가 명령은 실행 완료, GitHub 실제 실행은 원격 저장소 생성 후
+- [x] 문서 — README, TASKS, PROGRESS, DECISIONS
+- [x] 검증 실행 기록 (상세: docs/PROGRESS.md)
+  - [x] 컨테이너 테스트: **5 passing** (Solidity 3 + node:test 2)
+  - [x] typecheck: `tsc --noEmit` **0 오류**
+  - [x] RPC: 컨테이너 healthy, 호스트에서 chainId `0x7a69`(31337), 계정 20개 확인
+  - [x] `check-node.ts` OK (exit 0)
+
+**제외 범위 (P1에서 하지 않음)**: Record Seal 컨트랙트 구현(P2), Sepolia 배포(P6), 온라인 서버, compose.prod.yaml(P7).
+
+---
+
+## P2 — Registry/Vault 핵심 (12/24–12/27) ⬜
+
+**인수 기준**: 요청·확인·대기·거부·정상 실행 테스트 통과.
+
+- [ ] 위협 모델 문서화 (docs/SECURITY.md 초안)
+- [ ] Registry 컨트랙트 — recordRequest/getRequest/acknowledge/veto/canExecute/consume
+- [ ] Vault 컨트랙트 — deposit/requestTransfer/execute, 원자적 검증·소비·전송
+- [ ] ACK 상태 전이 — Pending → Acknowledged → Executed/Vetoed/Expired
+- [ ] 이벤트 — RequestCreated/Acknowledged/Vetoed/Consumed, VaultTransferExecuted
+- [ ] actionHash 인코딩 규약 + 테스트 벡터 (packages/shared 초안)
+- [ ] Ignition 배포 모듈 (로컬)
+- [ ] C01~C11 해당 단위/통합 테스트
+
+---
+
+## P3 — 불변 조건·경계 테스트 + viem SDK (12/28–1/3) ⬜
+
+**인수 기준**: 금액·수취인 변경 방지, 중복 실행 방지, 원자성 입증; 로컬 시나리오 CLI.
+
+- [ ] 경계 시간 테스트 (executableAt/expiresAt >= 경계, C08)
+- [ ] 실패 수신자/잔고 부족 revert 테스트 (C09), 재진입/동시 요청 (C11)
+- [ ] 배포 매니페스트 (deployments/local.example.json)
+- [ ] packages/sdk — viem 기반 로컬 시나리오 CLI
+
+---
+
+## P4 — PostgreSQL + Monitor + API (1/4–1/7) ⬜
+
+**인수 기준**: API 중단 및 DB 초기화 후 독립 기록 복원.
+
+- [ ] database/migrations 스키마
+- [ ] Monitor — getLogs 폴링/증분, 체크포인트, outbox, 재시작 복구 (M01~M03)
+- [ ] Read API (Fastify) — /health, /api/v1/networks|vaults|requests|monitor (읽기 전용)
+
+---
+
+## P5 — Portal (1/8–1/10) ⬜
+
+**인수 기준**: E2E 정상/거부, 시뮬레이션 표시, 모바일 UI 검증.
+
+- [ ] React + Vite Dashboard/Audit/Action 화면
+- [ ] 지갑 서명(acknowledge/veto/execute), receipt 확인
+- [ ] Interactive Demo (SIMULATION 명시)
+- [ ] E01/E02 테스트
+
+---
+
+## P6 — Sepolia 배포·실증 (1/11–1/17) ⬜
+
+**인수 기준**: 트랜잭션 링크, 주소·ABI·배포 블록 문서, 공개 기록 시연.
+
+- [ ] Sepolia 전용 테스트 지갑·RPC 준비 (사용자 승인 후)
+- [ ] Ignition 배포 + Etherspot 소스 검증
+- [ ] 주소 매니페스트 (deployments/sepolia.example.json)
+- [ ] E03: Explorer에서 5개 권리 확인 근거 수집
+
+---
+
+## P7 — 운영 배포 (1/18–1/24) ⬜
+
+**인수 기준**: demo.sas-security.site HTTPS + healthcheck, 재시작/롤백.
+
+- [ ] compose.prod.yaml (비루트, 읽기 전용 fs, healthcheck, restart, secrets)
+- [ ] Lightsail 서버, Nginx, Cloudflare DNS + TLS
+- [ ] GHCR 이미지 빌드, CI/CD 확장
+- [ ] D01/D02 테스트
+
+---
+
+## P8 — 독립성 실증·공개 (1/25–1/31) ⬜
+
+**인수 기준**: 재현 가능한 공개 패키지, 사용자 직접 검증, 실증 결과표.
+
+- [ ] 별도 Monitor/RPC 위치 실증 (M04)
+- [ ] 복구·성능·보안 검토
+- [ ] 공개 자료 (영상, 테스트 결과표, 제한 사항)
+
+---
+
+### 우선 개발 순서
+
+P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20). 다음: **P2 Registry/Vault**.
