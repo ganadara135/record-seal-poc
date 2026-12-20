@@ -72,3 +72,38 @@
 
 - **결정**: `scripts/healthcheck-rpc.mjs` (compose healthcheck, eth_blockNumber), `scripts/check-node.ts` (viem 기반 RPC 스모크, chainId 31337 강제).
 - **이유**: 컨테이너 상태를 자동 판정하고, 호스트→컨테이너 RPC 경로를 반복 검증 가능한 형태로 고정. CI smoke(workflow)에서도 재사용.
+
+---
+
+# P2 결정 (2026-12-20)
+
+## D-013 — OpenZeppelin ReentrancyGuard 도입
+
+- **결정**: `@openzeppelin/contracts` ^5.6.1을 devDependency로 추가하고 `ReentrancyGuard`만 사용. 수작업 guard는 기권.
+- **이유**: 재진입 차단은 P2의 핵심 불변 조건(C11) — 검증된 구현을 쓰는 것이 hand-rolled guard보다 안전. OZ는 solc 0.8.39와 호환(5.x 요구사항 >=0.8.20 충족).
+- **파생 작업**: lockfile 변경 → 이미지 재빌드 + `docker compose down -v` (D-004 절차 그대로 수행 완료).
+- **제한**: 그 외 OZ 기능(Upgradeable, AccessControl 등)은 사용하지 않음 — PoC는 non-upgradeable 고정 설계.
+
+## D-014 — Registry↔Vault 바인딩: 배포자 전용 1회 setVault
+
+- **문제**: Registry는 Vault 주소를, Vault는 Registry 주소를 생성자에서 필요로 하는 순환 의존.
+- **결정**: Registry 생성자는 정책만 받고, `setVault`(배포자 전용, 1회, 이후 영구 고정)를 별도 호출로 분리. Ignition 모듈이 배포 후 `m.call(registry, "setVault", [vault])`로 자동 실행.
+- **이유**: 계획서 §4 "초기 배포 과정에서 연결을 단 한 번만 확정하고 이후 변경 불가"를 직접 충족. 임의 주소의 선행 바인딩(프레런) 위험도 배포자 전용으로 차단.
+- **대안**: 결정론적 address 사전 계산(복잡도 높음), Vault 생성자 셀프 바인딩(누가 먼저 부르는지 경쟁 조건) — 기권.
+
+## D-015 — 유효기간/검토시간 경계 규칙
+
+- **결정**: 요청 시 `reviewDelay < validity <= maxValidity` (엄격 초과). ACK 시 `ackAt + reviewDelay < expiresAt` 재확인(`AckTooLate`). 실행 가능 판정은 `ts >= ackAt + reviewDelay` ∧ `ts < expiresAt`.
+- **이유**: 계획서 §3.2 "최소 검토시간 초과 유효기간 요구", "ACK 시점에 ackAt + reviewDelay < expiresAt인지 확인", ">= 비교로 경계 명시"를 그대로 구현. 경계값은 C08 테스트로 고정.
+- **영향**: `validity == reviewDelay` 요청은 거부 — 데모/문서에 명시.
+
+## D-016 — actionHash 크로스 언어 검증 방식 (packages/shared 연기)
+
+- **결정**: 인코딩 규약은 `contracts/libraries/ActionHash.sol`(온체인 단일 진실 공급원) + `docs/ARCHITECTURE.md` §4(스펙)로 관리. 검증은 고정 벡터 상수를 Solidity 테스트와 viem 테스트 양쪽에 박아 상호 대조. `packages/shared` 워크스페이스는 P3 SDK 때 생성.
+- **이유**: P2 필수 범위는 "규약 + 테스트 벡터"이며, 독립 패키지 추상화는 P3 CLI에서 실제 사용 패턴이 정해진 뒤 하는 편이 낫다. 벡터 상수 방식은 양측 구현 drift를 즉시 잡는다.
+- **규약 요약**: `keccak256(abi.encode(ACTION_TYPE, chainId, registry, vault, requester, recipient, amount, nonce, policyId, expiresAt))` — 필드 변경은 버전 태그 v2로만.
+
+## D-017 — Counter 샘플 유지
+
+- **결정**: P1의 `Counter.sol`/`Counter.t.sol`/`test/Counter.ts`는 삭제하지 않고 유지.
+- **이유**: 템플릿 스캐폴딩 회귀 기준(빌드/러너/체인 무결성)으로 유용. Record Seal 테스트(`RecordSeal.t.sol`)와 공존하며 실행 시간 영향 미미. P3 이후 정리 검토.

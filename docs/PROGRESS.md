@@ -156,3 +156,84 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d hardhat
 docker compose -f compose.yaml -f compose.dev.yaml exec -T hardhat node scripts/check-node.ts
 docker compose -f compose.yaml -f compose.dev.yaml down
 ```
+
+---
+
+## 2026-12-20 — P2 Registry/Vault 핵심 완료
+
+### 1. 구현 범위
+
+- `contracts/libraries/ActionHash.sol` — 행위 해시/requestId/policyId 인코딩 규약(단일 진실 공급원). 스펙: docs/ARCHITECTURE.md §4.
+- `contracts/RecordSealRegistry.sol` — recordRequest/getRequest/acknowledge/veto/canExecute/consume/verifyActionHash, 이벤트 5종(requestId·vault indexed), 배포자 전용 1회 `setVault` 바인딩.
+- `contracts/RecordSealVault.sol` — deposit/receive, requestTransfer(requester 전용, validity 범위 검증), execute(nonReentrant, consume→잔고 확인→전송 원자적).
+- 의존성 추가: `@openzeppelin/contracts` ^5.6.1 (ReentrancyGuard만 사용, D-013) → lockfile 갱신, 이미지 재빌드 + `down -v` 재시딩 수행.
+- Ignition 모듈 `ignition/modules/RecordSeal.ts` — Registry → Vault → `m.call(registry, setVault)` 3스텝.
+- 테스트: `contracts/RecordSeal.t.sol` (C01~C11 + 벡터 + 예치), `test/ActionHash.ts` (크로스 언어 벡터 + 온체인 기록 대 오프체인 재계산).
+- 문서: docs/SECURITY.md (위협 모델 초안, T1~T12), docs/ARCHITECTURE.md (설계·actionHash 규약·벡터), DECISIONS D-013~D-017.
+
+### 2. 정책 파라미터 (로컬)
+
+reviewDelay=120초, maxValidity=3600초. 요청 유효기간은 `reviewDelay < validity <= maxValidity` (엄격, D-015). 경계 비교: 검토 경과 `ts >= ackAt + reviewDelay`, 만료 `ts >= expiresAt`.
+
+### 3. 검증 실행 기록 (컨테이너)
+
+이미지 재빌드 후:
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat test
+→ 24 passing (20 solidity, 4 nodejs)   exit=0
+  - Solidity 20건: RecordSeal.t.sol 17건(C01~C11, 크로스 언어 벡터, 예치) + Counter.t.sol 3건
+  - node:test 4건: test/ActionHash.ts 2건 + test/Counter.ts 2건
+
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx tsc --noEmit
+→ 0 오류 (exit 0)
+
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat ignition deploy ignition/modules/RecordSeal.ts --network hardhatMainnet
+→ RecordSealModule successfully deployed (Registry 0x5FbD...aa3, Vault 0xe7f1...512, setVault Executed)  exit=0
+```
+
+**처음 실행에서 실패 → 수정한 항목 (실측 기록):**
+
+1. `assertFalse(registry.canExecute(id))` — 튜플 반환 직접 전달 불가 → 구조 분해 수정 (컴파일 오류).
+2. `test_Deposit` — 자기 자신을 호출하는 버그 → `address(vault).call`로 수정.
+3. `test_C05` — `setVault`가 배포자(테스트 컨트랙트)에서 호출돼 `NotDeployer` 미발생 → `vm.prank(outsider)` 추가.
+4. `test/ActionHash.ts` — `requestTransfer` sender가 deployer 기본값 → `{ account: requester.account }` 지정.
+5. `viem.getChainId` 없음(HH3 컨텍스트) → `publicClient.getChainId()` 사용.
+6. 체크섬 대소문자 불일치 → `getAddress()` 정규화.
+7. constructor uint64 인자 number → bigint(120n) 타입 수정.
+
+### 4. 크로스 언어 벡터 (고정 상수)
+
+입력과 값은 docs/ARCHITECTURE.md §4 참조. Solidity(`test_ActionHash_CrossLanguageVector`)와 viem(`test/ActionHash.ts`)이 동일 상수로 상호 검증 — 인코딩 drift 즉시 감지.
+
+### 5. P2 인수 기준 대조
+
+| 기준 | 상태 |
+|---|---|
+| 요청·확인·대기·거부·정상 실행 테스트 통과 | ✅ 24 passing |
+| 위협 모델 문서 | ✅ docs/SECURITY.md 초안 |
+| Registry/Vault + ACK 전이 + 이벤트 | ✅ 구현+테스트 |
+| actionHash 규약 + 벡터 | ✅ ARCHITECTURE §4 + 크로스 언어 테스트 |
+| 배포 모듈 (로컬) | ✅ Ignition 배포 성공 |
+
+### 6. 남은 위험 / 참고
+
+- `Counter` 샘플은 회귀 기준으로 유지 (D-017).
+- Veto Mode 비교 Vault는 후속 단계 (계획서 §3.2).
+- 잔고 예약 없음 — 잔고 부족 시 revert가 명세된 동작 (C09).
+- 키 교체·복구 정책 없음 (SECURITY §4 한계).
+
+### 7. 다음 작업 (P3)
+
+- 경계 시간 보강 테스트, 배포 매니페스트(deployments/local.example.json), packages/sdk(viem 로컬 시나리오 CLI). 상세: docs/TASKS.md «P3».
+
+### 재현 명령 (P2 전체)
+
+```powershell
+cd C:\works\localLLM\sas
+docker compose -f compose.yaml -f compose.dev.yaml build hardhat   # lockfile 변경 시
+docker compose -f compose.yaml -f compose.dev.yaml down -v          # lockfile 변경 시
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat test
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx tsc --noEmit
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat ignition deploy ignition/modules/RecordSeal.ts --network hardhatMainnet
+```

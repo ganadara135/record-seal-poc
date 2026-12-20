@@ -30,18 +30,20 @@
 
 ---
 
-## P2 — Registry/Vault 핵심 (12/24–12/27) ⬜
+## P2 — Registry/Vault 핵심 (12/24–12/27) ✅ 완료
 
-**인수 기준**: 요청·확인·대기·거부·정상 실행 테스트 통과.
+**인수 기준**: 요청·확인·대기·거부·정상 실행 테스트 통과. → **통과 (24 passing: Solidity 20 + node:test 4)**
 
-- [ ] 위협 모델 문서화 (docs/SECURITY.md 초안)
-- [ ] Registry 컨트랙트 — recordRequest/getRequest/acknowledge/veto/canExecute/consume
-- [ ] Vault 컨트랙트 — deposit/requestTransfer/execute, 원자적 검증·소비·전송
-- [ ] ACK 상태 전이 — Pending → Acknowledged → Executed/Vetoed/Expired
-- [ ] 이벤트 — RequestCreated/Acknowledged/Vetoed/Consumed, VaultTransferExecuted
-- [ ] actionHash 인코딩 규약 + 테스트 벡터 (packages/shared 초안)
-- [ ] Ignition 배포 모듈 (로컬)
-- [ ] C01~C11 해당 단위/통합 테스트
+- [x] 위협 모델 문서화 — docs/SECURITY.md 초안 (역할/권한, 공격 시나리오 T1~T12, 한계 명시)
+- [x] Registry 컨트랙트 — recordRequest/getRequest/acknowledge/veto/canExecute/consume + verifyActionHash
+- [x] Vault 컨트랙트 — deposit/receive, requestTransfer, execute (원자적 검증·소비·전송)
+- [x] ACK 상태 전이 — Pending → Acknowledged → Executed/Vetoed (+ 파생 Expired), 경계 `>=` 비교 고정
+- [x] 이벤트 — RequestCreated/Acknowledged/Vetoed/Consumed, VaultTransferExecuted (requestId·vault indexed)
+- [x] actionHash 인코딩 규약 + 테스트 벡터 — docs/ARCHITECTURE.md §4 + 크로스 언어 상수 (Solidity ↔ viem). packages/shared 워크스페이스는 P3 SDK 때로 연기 (D-016)
+- [x] Ignition 배포 모듈 (로컬) — RecordSealModule: Registry → Vault → setVault(1회 바인딩)
+- [x] C01~C11 해당 단위/통합 테스트 — contracts/RecordSeal.t.sol 17건 + test/ActionHash.ts 2건 + 기존 Counter 5건(Solidity 3 + node:test 2)
+
+**제외 범위**: Veto Mode 비교 Vault(후속), packages/shared SDK·배포 매니페스트(P3).
 
 ---
 
@@ -111,4 +113,4 @@
 
 ### 우선 개발 순서
 
-P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20). 다음: **P2 Registry/Vault**.
+P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20), P2 완료(2026-12-20). 다음: **P3 불변 조건·경계 테스트 보강 + viem SDK**.

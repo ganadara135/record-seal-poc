@@ -6,9 +6,10 @@
 
 - 계획서: [Record-Seal-Ethereum-PoC-PLAN.md](./Record-Seal-Ethereum-PoC-PLAN.md)
 - 작업 목록: [docs/TASKS.md](./docs/TASKS.md) | 진행 기록: [docs/PROGRESS.md](./docs/PROGRESS.md) | 의사결정: [docs/DECISIONS.md](./docs/DECISIONS.md)
+- 아키텍처: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | 위협 모델: [docs/SECURITY.md](./docs/SECURITY.md)
 - 에이전트 지침: [AGENTS.md](./AGENTS.md)
 
-**현재 상태: P1(개발 환경) 완료** — 로컬 RPC + 샘플 컨트랙트 테스트 검증됨. Record Seal 컨트랙트 구현(P2)과 Sepolia 배포(P6)는 아직 진행하지 않았다.
+**현재 상태: P2(Registry/Vault 핵심) 완료** — ACK Mode 상태 전이, actionHash 규약, C01~C11 테스트(24 passing) 검증됨. Sepolia 배포(P6)는 아직 진행하지 않았다.
 
 ## 요구 사항
 
@@ -81,15 +82,20 @@ record-seal (저장소 루트)
   blockchain/                    컨트랙트 워크스페이스 (@record-seal/blockchain)
     Dockerfile                   node:24-bookworm-slim 개발 이미지
     hardhat.config.ts            Hardhat 3 설정 (solc 0.8.39)
-    contracts/Counter.sol        샘플 컨트랙트 (P2에서 Record Seal로 교체)
+    contracts/RecordSealRegistry.sol  요청 기록·감사 상태 전이·소비 검증
+    contracts/RecordSealVault.sol     ETH 예치·요청·원자적 실행
+    contracts/libraries/ActionHash.sol  행위 해시 인코딩 규약
+    contracts/RecordSeal.t.sol        C01~C11 인수 기준 테스트
+    contracts/Counter.sol        샘플 컨트랙트 (회귀 기준, D-017)
     contracts/Counter.t.sol      Solidity 테스트 (forge-std)
+    test/ActionHash.ts           크로스 언어 인코딩 벡터 테스트 (viem)
     test/Counter.ts              viem/node:test 테스트
-    ignition/modules/Counter.ts  Ignition 배포 모듈 예시
+    ignition/modules/RecordSeal.ts   로컬 배포 모듈 (Registry→Vault→bind)
     scripts/check-node.ts        RPC 스모크 (viem)
     scripts/healthcheck-rpc.mjs  컨테이너 healthcheck
   .agents/skills/                Hardhat 공식 에이전트 스킬 (참고용)
   .github/workflows/ci.yml       CI smoke (빌드/테스트/RPC)
-  docs/                          TASKS / PROGRESS / DECISIONS
+  docs/                          TASKS / PROGRESS / DECISIONS / ARCHITECTURE / SECURITY
 ```
 
 P4~P7에서 `backend/`, `monitor/`, `portal/`, `packages/`, `database/`, `nginx/`, `deployments/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조).
