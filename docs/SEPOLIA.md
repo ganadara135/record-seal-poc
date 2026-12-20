@@ -1,8 +1,8 @@
 # SEPOLIA — 배포 런북 (P6)
 
-> **상태: 준비 완료 (2026-12-20) — 배포 실행은 사용자 승인 대기.**
-> 이 준비 작업에서는 배포·커밋·서버 작업을 하지 않았고, 실행 중인 로컬 스택(compose 서비스 5개)을 변경하지 않았다.
-> 실제 배포는 AGENTS.md 지침(스마트 컨트랙트 배포는 승인된 범위에서만)에 따라 사용자 명시 승인 후 실행한다.
+> **상태: 실행 완료 (2026-12-21) — 배포·소스 검증·E03 근거 수집 완료.**
+> Registry `0x5AAf315832dcaED8b620C73C52B7Cf836d858b46` / Vault `0xaAb5565bee3bf8237BD11369193030bAb3C4e106` (양쪽 Etherscan verified).
+> tx·블록·근거 표: [docs/PROGRESS.md](./PROGRESS.md)의 "2026-12-21 — P6 실행 (완료)" 절. 이 런북은 재현 절차 문서이며, 실행 결과는 위 PROGRESS 절이 진실이다.
 
 근거 문서 (Record-Seal-Ethereum-PoC-PLAN.md):
 
@@ -23,10 +23,11 @@
 - Hardhat 3.25.0 내장 `verify` 작업·`ignition deploy --verify` 플래그 확인 (§6)
 - gitignore 동작 확인 — `deployments/sepolia.json` 무시, `*.example.json`·`.env` 커밋 차단 (§5)
 
-**아직 안 됨 (사용자 승인 대기):**
+**아직 안 됨 (2026-12-21 실행 완료 시점 기준):**
 
-- 지갑 생성·faucet 신청 (§3), 컨트랙트 배포 (§4), 소스 검증 (§6), E03 근거 수집 (§7)
-- 배포에 필요한 코드 변경 4건 — §4.1 (ignition 모듈 Sepolia 대응), §6 (verify 설정), §5 (export-manifest Sepolia 지원, 선택), §8 (portal 쓰기 경로 체인 가드 배선, 선택)
+- ~~지갑 생성·faucet 신청 (§3), 컨트랙트 배포 (§4), 소스 검증 (§6), E03 근거 수집 (§7)~~ → **완료** (PROGRESS.md P6 절). 배포 명령에 `-e HARDHAT_IGNITION_CONFIRM_DEPLOYMENT=1`이 필요했다(D-062), E03은 감사자 가스 재원 단계를 추가했다(D-063).
+- §8 연동 전환(monitor RS_RPC_URL → Sepolia, portal chainGuard 배선) — **별도 승인 대기**. 로컬 스택은 무수정 상태 유지.
+- §4.1 중 export-manifest Sepolia 지원·portal 쓰기 경로 가드 배선은 범위 거부로 미실행 — 매니페스트는 §5 수동 절차로 생성함.
 
 ---
 
@@ -102,11 +103,12 @@ SEPOLIA_PRIVATE_KEY=<테스트 지갑 키 — .env에만, 어떤 커밋에도 �
 docker compose -f compose.yaml -f compose.dev.yaml run --rm --env-from-file .env hardhat node -e "..."  # 부록 A의 점검 스크립트 활용
 
 # 배포 — 키는 --env-from-file로 전달 (명령줄 히스토리에 남기지 않는다)
-docker compose -f compose.yaml -f compose.dev.yaml run --rm --env-from-file .env hardhat npx hardhat ignition deploy ignition/modules/RecordSealSepolia.ts --network sepolia --deployment-id sepolia-p6
+# HARDHAT_IGNITION_CONFIRM_DEPLOYMENT: hosted network 확인 프롬프트 우회(비대화형 컨테이너 필수, D-062)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm --env-from-file .env -e HARDHAT_IGNITION_CONFIRM_DEPLOYMENT=1 hardhat npx hardhat ignition deploy ignition/modules/RecordSealSepolia.ts --network sepolia --deployment-id sepolia-p6
 ```
 
-- `--deployment-id sepolia-p6`로 산출물을 고정한다 (`blockchain/ignition/deployments/chain-11155111/`에 생성 — sepolia는 상주 HTTP 네트워크라 Ignition 산출물이 생성된다, D-019 계승).
-- 재실행 시 Ignition이 기존 배포 상태를 인식하고 이어서 확인한다. 새로 배포하려면 `--reset` (주의: 새 주소로 재배포됨).
+- `--deployment-id sepolia-p6`로 산출물을 고정한다 — 실측 결과 산출물은 `blockchain/ignition/deployments/sepolia-p6/`에 직접 생성된다(Hardhat 3는 `chain-<id>` 하위를 쓰지 않음).
+- 재실행 시 Ignition이 기존 배포 상태를 인식하고 이어서 확인한다. 새로 배포하려면 `--reset` (주의: 새 주소로 재배포됨, `HARDHAT_IGNITION_CONFIRM_RESET`도 필요).
 - constructor 확인 (PLAN §10.2.2 "예상 네트워크, constructor 파라미터와 배포 트랜잭션 확인"): registry = `(auditor 주소, 300, 86400)`, vault = `(registry 주소, requester 주소)`.
 
 ### 4.4 배포 후 온체인 검증 + 기록
@@ -176,7 +178,11 @@ PLAN §1 (15–20행)의 권리 정의와 §1 30행 "5개 권리는 제공되는
 - [ ] faucet 입금 tx (테스트 자금 기원)
 - [ ] 컨트랙트 검증(URL) + 배포 주소·블록 (§4.4 기록)
 
-**도구 주의:** 로컬 E2E 스크립트(`portal/e2e/`)는 로컬 전용 가정이다(evm_increaseTime 등 — D-052). Sepolia 근거 수집은 별도 스크립트 작성(승인 후 코드 변경) 또는 지갑+Explorer 수동 수행으로 진행한다. 검토시간 300초는 대기만으로 충분히 짧다.
+**도구 주의:** 로컬 E2E 스크립트(`portal/e2e/`)는 로컬 전용 가정이다(evm_increaseTime 등 — D-052). Sepolia 근거 수집은 `blockchain/scripts/e03-sepolia.ts`(2026-12-21 실행 완료 — D-061·D-063)가 자동 수행한다: 사전 점검 → vault/auditor 재원 확인·보충 → R1/R2 전송 → canExecute 폴링 → 근거 표 출력. 재현 명령:
+
+```powershell
+docker compose -f compose.yaml -f compose.dev.yaml run --rm --env-from-file .env hardhat node scripts/e03-sepolia.ts
+```
 
 ## 8. 연동 전환 (로컬 → Sepolia)
 

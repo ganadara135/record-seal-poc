@@ -79,16 +79,16 @@
 
 ---
 
-## P6 — Sepolia 배포·실증 (1/11–1/17) ⬜
+## P6 — Sepolia 배포·실증 (1/11–1/17) ✅
 
 **인수 기준**: 트랜잭션 링크, 주소·ABI·배포 블록 문서, 공개 기록 시연.
 
-**준비 완료 (2026-12-20) — 실행은 사용자 승인 대기.** 런북: [docs/SEPOLIA.md](./SEPOLIA.md)
+**실행 완료 (2026-12-21)** — 상세 근거 표·재현 명령: [docs/PROGRESS.md](./PROGRESS.md) P6 절, 런북: [docs/SEPOLIA.md](./SEPOLIA.md)
 
-- [ ] Sepolia 전용 테스트 지갑·RPC 준비 (사용자 승인 후) — 준비 완료: RPC 실측·지갑/faucet 안내·재현 명령은 docs/SEPOLIA.md §2~§3 참조
-- [ ] Ignition 배포 + Etherscan 소스 검증 — 배포 절차·필요 코드 변경: docs/SEPOLIA.md §4·§6 (배포 실행은 승인 대기)
-- [ ] 주소 매니페스트 (deployments/sepolia.example.json) — 예시는 작성됨(플레이스홀더 주소, 커밋 대상), 실제 deployments/sepolia.json은 배포 후 생성(gitignore 대상): docs/SEPOLIA.md §5
-- [ ] E03: Explorer에서 5개 권리 확인 근거 수집 — 5권리 매핑·체크리스트: docs/SEPOLIA.md §7
+- [x] Sepolia 전용 테스트 지갑·RPC 준비 — RPC 실측·지갑/faucet 안내·재현 명령은 docs/SEPOLIA.md §2~§3 참조. 요청자·감사자 키 분리 확인(.env 주입)
+- [x] Ignition 배포 + Etherscan 소스 검증 — Registry `0x5AAf315832dcaED8b620C73C52B7Cf836d858b46`(블록 12377080) / Vault `0xaAb5565bee3bf8237BD11369193030bAb3C4e106`(블록 12377085), 양쪽 Etherscan verified. 배포 모듈 `blockchain/ignition/modules/RecordSealSepolia.ts`(정책 300/86400, 감사자 키 파생 D-059)
+- [x] 주소 매니페스트 — `deployments/sepolia.json` 생성(gitignore 대상, 배포 tx·블록 포함), example은 placeholder 유지. 온체인 재검증 7/7 통과
+- [x] E03: Explorer에서 5개 권리 확인 근거 수집 — 5권리 전부 tx 근거 확보(인지·감사·검토시간 revert·거부 revert·실행+이체), 근거 표: PROGRESS.md P6 §6. 스크립트 `blockchain/scripts/e03-sepolia.ts`(D-061·D-063)
 
 ---
 
@@ -115,4 +115,4 @@
 
 ### 우선 개발 순서
 
-P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20), P2 완료(2026-12-20), P3 완료(2026-12-20), P4 완료(2026-12-20, P4-a·P4-b·P4-c), P5 완료(2026-12-20). 다음: **P6 Sepolia 배포·실증**.
+P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20), P2 완료(2026-12-20), P3 완료(2026-12-20), P4 완료(2026-12-20, P4-a·P4-b·P4-c), P5 완료(2026-12-20), P6 완료(2026-12-21, Sepolia 배포·검증·E03). 다음: **P7 운영 배포**.

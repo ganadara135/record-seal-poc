@@ -357,3 +357,36 @@
 
 - **결정**: P6 준비는 문서·예시 매니페스트·읽기 전용 실측으로 한정한다 — 배포 실행, git 커밋, 실행 중인 compose 서비스 변경, 기존 코드 수정을 하지 않는다. 배포에 필요한 코드 변경 4건을 런북(docs/SEPOLIA.md)에 항목별로 명시하고 사용자 승인 후 진행하는 것으로 본다: ① `ignition/modules/RecordSealSepolia.ts` 신규 작성(정책 300/86400, 명시적 역할 주소 — 기존 모듈의 `m.getAccount(1|2)`와 120/3600 하드코딩은 HTTP 네트워크에서 사용 불가, 로컬 모듈은 보존), ② `hardhat.config.ts` verify 설정(Etherscan API 키 또는 Sourcify), ③ (선택) `export-manifest.ts` Sepolia 지원, ④ (선택, P7 공개 데모 전) portal 쓰기 경로의 `assertLocalChain` expected 오버라이드 환경 변수 배선.
 - **이유**: 계획서 §10.2.2 "Sepolia 컨트랙트 배포는 수동으로 별도 실행", AGENTS.md "스마트 컨트랙트 배포는 승인된 범위에서 실행"을 따른다. portal 쓰기 경로는 현재 기본 31337 기대(31337 이외의 모든 체인에서 chainGuard가 차단)가 **올바른 기본 안전 동작**이다(E02 검증) — Sepolia 쓰기 지원은 D-048의 "데모 모드 금지"와 함께 승인 시점 결정 사항으로 남긴다.
+
+---
+
+# P6 실행 결정 (2026-12-21)
+
+## D-059 — Sepolia 감사자 주소 주입: SEPOLIA_AUDITOR_PRIVATE_KEY 파생 우선, SEPOLIA_AUDITOR_ADDRESS는 대체 경로
+
+- **결정**: `ignition/modules/RecordSealSepolia.ts`는 감사자 주소를 ① `SEPOLIA_AUDITOR_PRIVATE_KEY`의 `privateKeyToAccount` 파생(기본 — ACK/거부 서명에 키가 필요하므로 E03에도 같은 키가 사용된다), ② `SEPOLIA_AUDITOR_ADDRESS` 환경 변수(주소만 아는 경우의 배포 전용 대체 경로) 순으로 결정한다. 둘 다 설정되면 일관성을 검증하고, 둘 다 없으면 **중단**한다(임의 주소·키 대체 금지 — AGENTS.md). 요청자(deployer)는 sepolia 네트워크 계정(`m.getAccount(0)`)이며, HTTP 네트워크에는 계정 1개만 있으므로 인덱스 0만 유효하다(런북 §4.1).
+- **이유**: 런북 §4.2는 SEPOLIA_RPC_URL·SEPOLIA_PRIVATE_KEY만 정의하고 감사자 주입 방식을 명시하지 않았다 — 키 파생이 PLAN §3.1 "요청자와 감사자 키 분리"와 E03 서명 요건에 직접 부합하므로 기본으로 하고, 주소만 있는 경우의 대체 경로를 허용한다. requester≠auditor 제약은 Vault constructor의 `SameAsAuditor`이 온체인에서 강제하므로 모듈 수준 검증은 보조적이다.
+- **영향**: `.env.example` «Sepolia (P6)» 절에 SEPOLIA_AUDITOR_PRIVATE_KEY·SEPOLIA_AUDITOR_ADDRESS 문서를 추가했다.
+
+## D-060 — verify 설정: Etherscan만 활성화, Sourcify·Blockscout는 폴백용 비활성
+
+- **결정**: `hardhat.config.ts`에 `verify: { etherscan: { apiKey: configVariable("ETHERSCAN_API_KEY") }, sourcify: { enabled: false }, blockscout: { enabled: false } }`를 추가한다.
+- **이유**: ① `configVariable`는 **지연 로딩**이다(설치된 hardhat-verify 3.1.6 소스 실측) — 설정 로딩 시점에는 해결되지 않고 `verify` 작업 실행 시(`apiKey.get()`) 해결되므로, ETHERSCAN_API_KEY가 없어도 로컬 build/test/tsc는 영향이 없다(로컬 검증으로 실측). ② verify 태스크는 provider 3개를 기본적으로 모두 활성화한다 — 인자 없는 `verify`는 etherscan·blockscout·sourcify를 모두 시도한다. Etherscan이 1차 경로(런북 §6)이므로 나머지는 명시적으로 꺼두고, 검증 실패 시 `sourcify: { enabled: true }`로 폴백한다(런북 §6 — API 키 불필요 대안). ③ Etherscan apiKey 빈 문자열이면 `EXPLORER_API_KEY_EMPTY` 오류가 나므로 .env의 실제 키가 필요하다.
+
+## D-061 — E03 근거 수집: 독립 polling 스크립트(e03-sepolia.ts) + gas 명시 실패 tx
+
+- **결정**: Sepolia E03은 `blockchain/scripts/e03-sepolia.ts`(신규)로 수집한다. 로컬 E2E(portal/e2e/)의 evm_increaseTime/evm_mine 가정(D-052)은 실체인에 쓸 수 없으므로 검토시간 300초는 `canExecute` 폴링(10초 간격, 상한 480초)으로 대기한다. "실패 tx" 근거(검토시간 미경과 execute, 거부 후 execute)는 **gas를 명시(300,000)해 전송**해 estimation 오류 대신 온체인 "Fail" 기록으로 남긴다(로컬 E2E의 `expectRevert`는 tx가 채굴되지 않아 Explorer 근거로 부족). 수취인은 감사자 주소(역할 교차 — 잔고 변화가 명확), 금액 0.001 ETH, 유효기간 3600초(300 < validity ≤ 86400).
+- **이유**: 런북 §7 "Sepolia 근거 수집은 별도 스크립트 작성 또는 지갑+Explorer 수동 수행" 중 전자를 선택 — 감사자 ACK/거부 서명에 원본 키가 필요해 지갑에서 수동으로 수행하는 방식보다 재현성이 높다. 스크립트는 매니페스트(`deployments/sepolia.json`)에서 주소만 읽고, 키는 환경 변수로 받으며, 출력에 키를 포함하지 않는다(주소·해시만). 사전 점검(체인 ID·auditor/reviewDelay/maxValidity/policyId/vault 바인딩·requester 대조)이 모두 통과해야 트랜잭션을 전송한다.
+
+---
+
+## D-062 — Sepolia 배포 비대화형: HARDHAT_IGNITION_CONFIRM_DEPLOYMENT 환경 변수
+
+- **결정**: Sepolia 등 hosted network(Ignition deploy 시 chainId !== 31337) 배포는 `docker compose run`에 `-e HARDHAT_IGNITION_CONFIRM_DEPLOYMENT=1`을 부여해 실행한다. hardhat-ignition 3.x의 deploy 태스크는 이 환경 변수가 정의되지 않은 경우 `prompts` 확인 프롬프트(초기값 false)를 띄우고, 비대화형 환경에서는 배포가 취소된다(설치본 소스 실측: `dist/src/internal/tasks/deploy.js`). `--reset` 실행 시에는 별도 `HARDHAT_IGNITION_CONFIRM_RESET`이 필요하다(이번 실행에서는 미사용).
+- **이유**: 컨테이너 `run`은 TTY 없이 실행되므로 프롬프트 응답이 불가하다. 이 환경 변수는 하드하트가 소스에서 확인한 공식 비대화형 경로이며, 로컬(31337) 배포에는 영향이 없다(chainId 분기).
+
+## D-063 — E03 감사자 가스 재원: 요청자가 감사자에게 소액 전송 (런북 §4.4 보완)
+
+- **결정**: 감사자 계정은 ACK/거부 트랜잭션의 가스비를 직접 부담하므로 ETH 잔고가 필요하다. `e03-sepolia.ts`는 실행 시 감사자 잔고가 0.003 ETH 미만이면 요청자 키로 0.005 ETH를 전송하고 그 tx를 근거 표에 기록한다. 수취인 잔고 정확 일치 검증은 execute 직전 스냅샷을 사용한다 — 감사자가 수취인이면 ACK 가스가 잔고 변화에 섞이므로 R1 시작 시점 스냅샷은 "수취 금액 − ACK 가스"가 되어 검증이 깨진다(2026-12-21 실측).
+- **이유**: 감사자 faucet 수동 입금은 사용자 개입을 요구해 재현성이 떨어진다. 요청자(faucet 잔고 보유)가 감사 서명용 가스를 대주는 것은 데모 성격상 무해하고, 전송 tx 자체가 온체인에 남아 "감사 개입은 별도 키의 별도 계정"임을 증빙한다.
+

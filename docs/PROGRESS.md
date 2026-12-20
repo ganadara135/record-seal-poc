@@ -968,3 +968,108 @@ scanned 7 files, problems: 0
 - 금지 문자 목록: CJK·가나·Cyrillic·아랍·태국·베트남·라틴 확장 등. 기존 문서 관용 표기(«», ①②③, ×)와 과거 인시던트 기록의 mojibake 인용("재오گان" — 이 문서 P4-a 절 «2. 검증 실행 기록» 2항에 이미 커밋된 인용)은 허용 처리.
 - `deployments/sepolia.example.json`은 JSON 파싱 검증 통과.
 - 작성 중 발견·수정: 초안에 섞인 비한글 단어(중국어·일본어·베트남어·터키어 등) 9건 — 전부 한국어로 교체 후 재스캔 통과.
+
+---
+## 2026-12-21 — P6 실행 (완료): Sepolia 배포 + Etherscan 검증 + E03 근거 수집
+
+승인 범위: ① Sepolia용 Ignition 모듈 신규 작성 ② Etherscan verify 설정 배선 ③ Sepolia 실제 배포 실행 ④ E03 근거 수집. ③(export-manifest Sepolia 지원)과 ④(portal chainGuard Sepolia 배선)는 거부됨 — 매니페스트는 수동 작성. git commit/push는 부모 세션 담당이라 하지 않았다. 기존 로컬 ignition 모듈(`RecordSeal.ts`), 로컬 스택 5개 서비스, `deployments/local.json`·DB 상태는 무수정.
+
+### 0) 생성·변경 파일 (이 세션)
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| `blockchain/ignition/modules/RecordSealSepolia.ts` | 신규 | Sepolia 배포 모듈 — 정책 300n/86400n, 감사자 주소는 `SEPOLIA_AUDITOR_PRIVATE_KEY` 파생 우선·`SEPOLIA_AUDITOR_ADDRESS` 대체(D-059), requester=`m.getAccount(0)`, one-shot setVault. 로컬 모듈 미수정 |
+| `blockchain/hardhat.config.ts` | 수정 | `verify` 섹션 추가 — etherscan apiKey `configVariable("ETHERSCAN_API_KEY")`(지연 로딩), sourcify·blockscout 비활성(D-060) |
+| `blockchain/scripts/e03-sepolia.ts` | 신규 | E03 근거 수집 스크립트(D-061) — R1 정상/조기 실행 revert/성공, R2 거부/실행 revert, 사전 점검·actionHash 검증·근거 표 출력 |
+| `.env.example` | 수정 | «Sepolia (P6)» 절 보강 — .env 줄 형식 주의(장식 줄은 `#` 필수), SEPOLIA_AUDITOR_PRIVATE_KEY·SEPOLIA_AUDITOR_ADDRESS·ETHERSCAN_API_KEY 문서화 |
+| `deployments/sepolia.json` | 신규(비커밋) | 실배포 매니페스트 — 주소·역할·정책·배포 tx/블록. gitignore 대상(`deployments/*`, example 제외). `sepolia.example.json`은 placeholder 유지 |
+| `docs/SEPOLIA.md` · `docs/TASKS.md` · `docs/PROGRESS.md` · `docs/DECISIONS.md` | 수정 | 실행 상태·결정(D-059~D-062) 기록 |
+
+### 1) 로컬 검증 (컨테이너, 2026-12-21)
+
+`.env`가 구문 문제로 파싱되지 않는 상태(아래 §3)이므로, compose 파일에 `${}` 보간 참조가 없음을 확인한 뒤 `--env-file`(빈 임시 파일)로 우회해 실행했다 — `.env` 값과 무관한 검증이다.
+
+```
+docker compose --env-file <빈파일> -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat build   # → exit 0 ("No contracts to compile" — 갱신 불필요)
+... run --rm hardhat npx hardhat test                                                                        # → 26 passing (22 solidity, 4 nodejs), exit 0
+... run --rm hardhat npx tsc --noEmit                                                                        # → exit 0 (신규 모듈·스크립트·config 포함)
+```
+
+- tsc 첫 실행에서 1건 발견·수정: `privateKeyToAccount`는 viem 루트 export가 아니라 `viem/accounts` 서브패스 export다(기존 코드 전부 `viem/accounts` 사용 — portal/e2e, sdk, monitor 동일 패턴). 수정 후 0 오류.
+- policyId 고정값 재검증(호스트 node, 임시 스크립트 실행 후 삭제): `keccak256(abi.encode(POLICY_TYPE, 300n, 86400n))` = `0x33d49c9d...04dce2` — sepolia.example.json 고정값과 일치.
+
+### 2) E03 스크립트 스모크 (env 없이 실행 — 오류 경로 확인)
+
+```
+docker compose ... run --rm hardhat node scripts/e03-sepolia.ts
+→ "E03 실패: 매니페스트를 읽을 수 없다 (/app/deployments/sepolia.json): ENOENT ... — 배포 후 런북 §5 절차로 생성한다" (exit 1)
+```
+
+모듈 로딩·인자 처리·오류 메시지가 의도대로 동작함을 확인.
+
+### 3) .env 구문 문제 (해결 — 사용자 수정)
+
+`docker compose`가 `.env`를 파싱하지 못해 모든 compose 명령이 중단되는 문제(`failed to read .env: line 20: key cannot contain a space`). 진단 결과(키 값은 노출하지 않음): ① 20번째 줄 — `#` 접두사 없는 장식 줄 ② 22번째 줄 — `ETHERSCAN_API_KEY` 값에 공백·비ASCII 문자 혼입. 11·12·21번째 줄(SEPOLIA_RPC_URL·SEPOLIA_PRIVATE_KEY·SEPOLIA_AUDITOR_PRIVATE_KEY)은 정상.
+
+해결 경과: 사용자가 22번째 줄 값을 깨끗한 34자 영숫자 키로 교체하고, 20번째 줄에도 `#` 주석 처리가 적용되어(사용자 에디터 저장) `docker compose config --quiet` exit 0 확인. 20번째 줄을 직접 수정하는 것은 사용자가 사전 승인했으나, 확인 시점에 이미 주석 처리되어 있어 **에이전트는 .env를 수정하지 않았다**.
+
+### 4) Sepolia 배포 실행 결과 (2026-12-21)
+
+사전 점검(읽기 전용): chainId=11155111, 배포자 0.05 ETH, nonce=0. 배포 명령(비대화형 — hosted network 확인 프롬프트는 `HARDHAT_IGNITION_CONFIRM_DEPLOYMENT` 환경 변수로 우회, D-062):
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml run --rm --env-from-file .env -e HARDHAT_IGNITION_CONFIRM_DEPLOYMENT=1 hardhat npx hardhat ignition deploy ignition/modules/RecordSealSepolia.ts --network sepolia --deployment-id sepolia-p6
+```
+
+| 계약 | 주소 | 배포 tx | 블록 |
+|---|---|---|---|
+| RecordSealRegistry | `0x5AAf315832dcaED8b620C73C52B7Cf836d858b46` | `0xef651deda75617c74343566849fb1b6885c6641a477d14537d23e5906a2189e4` | 12377080 |
+| RecordSealVault | `0xaAb5565bee3bf8237BD11369193030bAb3C4e106` | `0x6b85bf60e7567d6f06e5f19f6ecd8bb5ecbe99c964e3ccac7582f5807efb98e5` | 12377085 |
+| Registry.setVault(vault 바인딩) | — | `0xe608044f2e14224d356bf20c33d0f532938d9529f8ef937fc9e1b642b921843d` | 12377090 |
+
+- 역할: 요청자=배포자 `0x611269e588847342325b496b2C0C936053FcCf35`, 감사자 `0x82cf5C312a349304635839A5cA2660A0BA9F2903` (감사자 키 파생 — D-059).
+- Ignition 산출물: `blockchain/ignition/deployments/sepolia-p6/`(Hardhat 3는 `deployments/<deployment-id>` 아래 직접 생성 — `chain-<id>` 하위가 아님). journal.jsonl에 전체 tx 해시·receipt 기록.
+- `deployments/sepolia.json` 수동 생성(example 구조 미러 + deployment 절에 tx/블록 추가).
+
+### 5) Etherscan 검증 + 온체인 재검증
+
+```
+... run --rm --env-from-file .env hardhat npx hardhat verify --network sepolia 0x5AAf315832dcaED8b620C73C52B7Cf836d858b46 0x82cf5C312a349304635839A5cA2660A0BA9F2903 300 86400   # registry → ✅ verified
+... run --rm --env-from-file .env hardhat npx hardhat verify --network sepolia 0xaAb5565bee3bf8237BD11369193030bAb3C4e106 0x5AAf315832dcaED8b620C73C52B7Cf836d858b46 0x611269e588847342325b496b2C0C936053FcCf35   # vault → ✅ verified
+```
+
+- Explorer: https://sepolia.etherscan.io/address/0x5AAf315832dcaED8b620C73C52B7Cf836d858b46#code · https://sepolia.etherscan.io/address/0xaAb5565bee3bf8237BD11369193030bAb3C4e106#code
+- 온체인 재검증(임시 읽기 전용 스크립트, 실행 후 삭제) 7/7 통과: registry.vault/vault.registry 상호 바인딩, auditor·requester 주소 대조, reviewDelay=300, maxValidity=86400, policyId 고정값 일치.
+
+### 6) E03 근거 수집 (전체 통과, exit 0)
+
+`docker compose -f compose.yaml -f compose.dev.yaml run --rm --env-from-file .env hardhat node scripts/e03-sepolia.ts`
+
+| 권리 | 근거 tx | 블록 | 상태 |
+|---|---|---|---|
+| 인지권 (RequestCreated) | R1 requestTransfer `0xdbdac5cf9165c8a42074f151d5742978971965d0202cd689297c56bae482748e` | 12377148 | success |
+| 감사권 (RequestAcknowledged) | R1 acknowledge `0x28a6390d3a37a2d5d36f51df9a4af1139c0b39fb73553686afdf403a1e1f3f99` | 12377149 | success |
+| 검토시간 (ReviewPending 차단) | ACK 직후 execute 조기 시도 `0x9e2f3c4e0708644c99b346ccfd29788f9b7ec0bed3a53ae406b10e09cfacea2d` | 12377150 | **reverted** (NotExecutable=ReviewPending) |
+| 개입권·거부권 (RequestVetoed) | R2 veto `0xf8a49e545f0c7deecfd315f9b4a7b4e39907d27602d5896ffabfbacfa340f1f1` + 거부 후 execute `0x6aa38f64711d7d58176d375164ab3e7734606699884787c8921edc7e6757a298` | 12377177 / 12377178 | success / **reverted** (NotExecutable=Vetoed) |
+| 실행권 (RequestConsumed + 이체) | R1 execute `0xf968b495073dd7fc4a4b2ca68f4054ad4cd0b266fa53a7c601e870c645bf6c90` | 12377175 | success (+0.001 ETH 수취인 확인) |
+
+- Explorer URL 형식: `https://sepolia.etherscan.io/tx/<해시>` (위 표 해시로 직접 확인).
+- R1 requestId `0xfd02947b89e6bee3d280bbfe4a10166a1e5eb45f7e58fb9aefe7eb4534831e2a` / R2 requestId `0x6587a26bf98512cf3639a2b2be7310626f6c585ced62df37d5551974710fb084` — 양쪽 verifyActionHash=true(저장 필드로부터 온체인 재계산 일치, C10).
+- 검토시간 300초 실체인 대기: ACK(블록 12377149, ackAt 1797781728) → canExecute 폴링(10초 간격)으로 경과 확인 → execute(블록 12377175).
+- 수취인(감사자 주소 — 역할 교차) 잔고 +0.001 ETH 정확 일치. vault 잔고 0.01 → 0.009 → 0.008 ETH.
+
+### 7) 중간 수정 기록 (실측)
+
+1. **감사자 가스 재원 부재** (1차 실행 실패 원인): 감사자 계정에 ETH가 없어 `acknowledge` 전송이 "insufficient funds"로 중단. → 스크립트에 auditor 잔고 확인·요청자→감사자 0.005 ETH 자동 전송 단계 추가(런북 §4.4 보완). 1차 실행에서 고아로 남은 R1 요청은 execute되지 않은 채 유효기간(3600초) 경과로 자연 만료 — 자금 이동 없음.
+2. **수취인 잔고 검증 시점** (2차 실행 실패 원인): 수취인이 감사자라 ACK 가스비까지 잔고 변화에 포함되어 정확 일치 검증이 "0.001 − ACK 가스" 불일치로 실패하고 R2 미실행. → 스냅샷을 execute 직전으로 이동. 2차 실행의 R1(`0x416a...` 요청, execute `0x9b9c...`)은 성공한 채 중단된 유효 근거로 온체인에 존재(3차와 별도 요청 — vault에서 총 0.002 ETH 이체).
+3. `sendTransfer`는 이 viem 버전(2.58.14)의 wallet client에 없음 — `sendTransaction`으로 교체(tsc로 발견).
+
+### 8) 인코딩 스캔 (최종)
+
+변경 파일 전수(`RecordSealSepolia.ts`, `hardhat.config.ts`, `e03-sepolia.ts`, `.env.example`, `docs/` 4건, `deployments/sepolia.json`) — BOM(EF BB BF)·CR(0x0D)·U+FFFD·한자(U+4E00-U+9FFF)·가나(U+3040-U+30FF)·Cyrillic(U+0400-U+04FF) 스캔 결과 **전 파일 통과**. 작성 중 발견·수정 3건: e03-sepolia.ts 주석의 한자 2음절 단어 1건, DECISIONS.md D-061의 한자 2음절 단어 1건, 이 문서 진행 중 절에 남아 있던 한자 인용 2건(완료 절 재작성으로 제거).
+
+### 9) 남은 작업 (P6 실행 범위 외 — 별도 승인 필요)
+
+- Monitor를 Sepolia에 연결(런북 §8): 로컬 monitor 서비스의 RS_RPC_URL 전환은 이번 범위에서 제외(사용자 승인 대기).
+- portal chainGuard의 Sepolia 쓰기 지원(D-048·D-058 관련 결정 필요).
+- 1차 실행의 고아 요청·2차 실행의 미실행 R2는 만료/미실행 상태 — 테스트넷이므로 방치 무해(런북 §9).
