@@ -1,0 +1,11 @@
+# Docker 빌드 컨텍스트에서 제외 (빌드 속도/오염 방지)
+.git
+node_modules
+**/node_modules
+**/artifacts
+**/cache
+**/types
+**/coverage
+**/dist
+*.zip
+docs

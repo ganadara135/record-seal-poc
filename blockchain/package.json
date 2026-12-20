@@ -1,0 +1,22 @@
+{
+  "name": "@record-seal/blockchain",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Record Seal 컨트랙트 개발 환경 — Hardhat 3 + TypeScript + viem (P1: 샘플 컨트랙트/테스트 검증)",
+  "scripts": {
+    "build": "hardhat build",
+    "test": "hardhat test",
+    "node": "hardhat node",
+    "check:node": "node scripts/check-node.ts"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-ignition": "^3.1.11",
+    "@nomicfoundation/hardhat-toolbox-viem": "^5.0.7",
+    "@types/node": "^22.20.8",
+    "forge-std": "github:foundry-rs/forge-std#v1.17.0",
+    "hardhat": "^3.25.0",
+    "typescript": "~6.0.3",
+    "viem": "^2.58.14"
+  }
+}

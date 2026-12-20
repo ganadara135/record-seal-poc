@@ -1,0 +1,35 @@
+# Record Seal — 공통 Compose 설정 (dev/prod 공통 베이스)
+#
+# P1 범위: hardhat 서비스 하나.
+#   - `docker compose up -d hardhat`        → 로컬 RPC 노드 (chain ID 31337)
+#   - `docker compose run --rm hardhat …`   → 일회성 명령 (테스트, 빌드 등)
+#
+# 개발용 포트/오버라이드는 compose.dev.yaml, 운영 설정은 이후 단계(P7)에서 compose.prod.yaml로 추가한다.
+# 사용 예: docker compose -f compose.yaml -f compose.dev.yaml config
+
+name: record-seal
+
+services:
+  hardhat:
+    build:
+      context: .
+      dockerfile: blockchain/Dockerfile
+    working_dir: /app/blockchain
+    # 컨테이너 내 SIGTERM 전달 (RPC 노드 종료 처리)
+    init: true
+    volumes:
+      # 소스는 bind mount, node_modules는 Linux named volume로 분리
+      - ./:/app
+      - node_modules:/app/node_modules
+    # 기본 명령: 로컬 RPC 노드. 테스트는 `run --rm hardhat npx hardhat test`로 오버라이드한다.
+    command: npx hardhat node --hostname 0.0.0.0 --port 8545
+    healthcheck:
+      test: ["CMD", "node", "scripts/healthcheck-rpc.mjs"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    # P1: 리소스 제한 없음. 운영(P7)에서 추가 검토.
+
+volumes:
+  node_modules:

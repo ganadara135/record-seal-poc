@@ -1,0 +1,13 @@
+# Record Seal — 개발 환경 오버라이드
+#
+# 사용: docker compose -f compose.yaml -f compose.dev.yaml <command>
+#
+# P1: 로컬 RPC 노드를 호스트 localhost에만 노출한다.
+#     postgres/api/monitor/portal/nginx 서비스는 이후 단계(P4~P7)에서 추가한다.
+
+services:
+  hardhat:
+    ports:
+      # 로컬 Hardhat RPC — 호스트 127.0.0.1:8545 (chain ID 31337)
+      # 외부 노출 금지: 바인딩을 127.0.0.1로 한정한다.
+      - "127.0.0.1:8545:8545"

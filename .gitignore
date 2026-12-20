@@ -1,0 +1,25 @@
+# --- Node ---
+node_modules/
+dist/
+
+# --- Hardhat build output ---
+artifacts/
+cache/
+types/
+coverage/
+.gas-snapshot
+snapshots/
+ignition/deployments/
+
+# --- Environment / secrets ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- Logs / OS ---
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini

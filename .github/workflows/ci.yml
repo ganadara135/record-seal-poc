@@ -1,0 +1,41 @@
+name: CI
+
+# P1 smoke: Docker 이미지 빌드 → 컨트랙트 테스트 → typecheck → 로컬 RPC 스모크
+# 전체 파이프라인(이미지 push 등)은 이후 단계(P7)에서 확장한다.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  smoke:
+    name: Docker build & test smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Compose config
+        run: docker compose -f compose.yaml -f compose.dev.yaml config --quiet
+
+      - name: Build hardhat image
+        run: docker compose -f compose.yaml -f compose.dev.yaml build hardhat
+
+      - name: Contract tests (Solidity + viem/node:test)
+        run: docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat test
+
+      - name: Typecheck
+        run: docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx tsc --noEmit
+
+      - name: Local RPC smoke
+        run: |
+          docker compose -f compose.yaml -f compose.dev.yaml up -d hardhat
+          for i in $(seq 1 30); do
+            if docker compose -f compose.yaml -f compose.dev.yaml exec -T hardhat node scripts/healthcheck-rpc.mjs; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose -f compose.yaml -f compose.dev.yaml exec -T hardhat node scripts/check-node.ts
+          docker compose -f compose.yaml -f compose.dev.yaml ps
+          docker compose -f compose.yaml -f compose.dev.yaml down

@@ -1,0 +1,12 @@
+# 저장소 내 개행은 LF로 정규화 (Windows 호스트 + Linux 컨테이너 혼용 환경)
+* text=auto eol=lf
+
+# 바이너리 파일
+*.zip binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
