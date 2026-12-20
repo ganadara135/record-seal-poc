@@ -51,4 +51,17 @@ export default defineConfig({
       accounts: [configVariable("SEPOLIA_PRIVATE_KEY")],
     },
   },
+  // 소스 검증 (P6 — docs/SEPOLIA.md §6). hardhat-verify는 toolbox-viem에 내장돼 있다
+  // (peer dependency, 이미 설치됨 — 추가 플러그인/패키지 변경 없음).
+  // Etherscan apiKey는 configVariable로 지연 로딩: ETHERSCAN_API_KEY가 없어도
+  // 설정 로딩(로컬 build/test 포함)은 성공하고, `verify` 작업 실행 시에만 오류가 난다.
+  verify: {
+    etherscan: {
+      apiKey: configVariable("ETHERSCAN_API_KEY"),
+    },
+    // Sourcify(API 키 불필요한 대안)·Blockscout는 기본 비활성 — Etherscan 검증이 실패하면
+    // sourcify: { enabled: true }로 폴백한다 (docs/SEPOLIA.md §6).
+    sourcify: { enabled: false },
+    blockscout: { enabled: false },
+  },
 });
