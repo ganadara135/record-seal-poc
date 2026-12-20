@@ -273,3 +273,72 @@
 - **관측**: D-041의 `DROP DATABASE ... WITH (FORCE)` 중 monitor의 유휴 pool 커넥션이 서버측 강제 종료되면서 pg 클라이언트가 `error` 이벤트를 방출 — monitor는 우아한 백오프 대신 프로세스가 종료됐다(`throw er; // Unhandled 'error' event`). compose의 `restart: unless-stopped`가 수 초 내 자동 재시작해 DB 복구 후 폴링을 재개했고, 데이터 정합성은 영향받지 않았다(체크포인트·UNIQUE 키로 복구, 데모 5단계에서 재확인).
 - **결정**: P4-c는 backend 워크스페이스만 수정하는 범위이므로 monitor 코드를 건드리지 않는다. 우아 처리(pool `error` 리스너 추가)는 P5~P8(운영-hardening) 과제 기록으로 남긴다 — 현재 compose 재시작 정책이 실제 복구 경로로 동작함이 실측 확인됐다.
 - **영향**: "DB 장애 → monitor 중단 → 자동 재시작 → 복구"가 사실상의 복구 경로다. docs/PROGRESS.md «P4-c» 데모 표에 관측 결과로 기록.
+
+---
+
+# P5 결정 (2026-12-20)
+
+## D-043 — 프런트엔드 스택: React 19 + Vite 7 + plain CSS (Tailwind 미사용)
+
+- **결정**: `portal/` 워크스페이스는 react/react-dom ^19.3.1, viem ^2.58.14, vite ^7.3.8 + @vitejs/plugin-react ^5.2.0. UI 스타일은 프레임워크 없이 plain CSS + media query(모바일)이며 Tailwind·UI 라이브러리는 쓰지 않는다. UI 텍스트는 영문, 테마는 블랙.
+- **이유**: vite 7 + plugin-react 5는 호환이 확인된 안정 조합(판단 시점 기준 vite 8 페어링 미검증 — 동작 가정 금지 원칙). Tailwind는 빌드 파이프라인·설정 부담이 있어 4화면 PoC 규모에 과하다 — 단순 CSS가 검토·재현에 유리하고 D-038 계열의 "의존성 최소" 기조와 일치한다. 체인 접근은 P3/P4와 같은 viem으로 통일(ABI·해시 규약 재사용).
+
+## D-044 — 해시 라우터 (react-router 미사용)
+
+- **결정**: `portal/src/router.ts` — 해시 기반(#/) 초경량 라우터. 라우트: `#/`(Dashboard), `#/audit[/:status]`, `#/requests/:id`, `#/demo`.
+- **이유**: 4개 라우트에 react-router는 과한 의존성이다. 해시 라우팅은 서버 rewrite 없이 정적 서빙·리버스 프록시 어디서나 동작한다 — P7 nginx 배포(계획서 §7)에서 추가 설정이 없다.
+
+## D-045 — same-origin API 접근: Vite dev 프록시 (CORS는 계속 닫힘)
+
+- **결정**: Portal은 `/api`·`/health` 상대 경로로 API에 접근하고, Vite dev 서버가 컨테이너 네트워크의 backend로 프록시한다(compose: `RS_PROXY_TARGET=http://backend:3000`, 호스트 직접 실행 기본값 `http://127.0.0.1:3000`). `RS_API_CORS_ORIGIN`은 주석 해제하지 않는다. Vite 7의 Host 헤더 검증 때문에 compose 네트워크 이름(`portal`)과 `localhost`를 `server.allowedHosts`에 추가했다.
+- **이유**: D-037의 기본 닫힘(보수적)을 유지한다 — same-origin이므로 CORS 헤더 자체가 불필요하고 origin 혼동(호스트 5173 vs 컨테이너 프록시)이 사라진다. D-032의 "P5 연결 지점" 제안(RS_API_CORS_ORIGIN에 Portal dev origin 개방)과 D-037의 "compose env 해제" 안내는 이 결정으로 대체된다.
+
+## D-046 — Vite HMR: 폴링 워치 고정 (Docker Desktop bind mount)
+
+- **결정**: `server.watch.usePolling: true, interval: 500`.
+- **이유**: Docker Desktop(Windows)의 bind mount는 파일 변경 이벤트 전달이 신뢰적이지 않을 수 있다(P5 개발 중 관측) — 폴링으로 변경 감지를 보장한다. 폴링 CPU 오버헤드는 감수하되 로컬 dev 한정이다.
+
+## D-047 — Portal은 hardhat 이미지 재사용 (전용 이미지 없음)
+
+- **결정**: compose.dev.yaml `portal` 서비스 = record-seal-hardhat 이미지 재사용, `command: npx vite --host`, working_dir `/app/portal`, 호스트 `127.0.0.1:5173` 한정(D-038 계승). `blockchain/Dockerfile`에 `COPY portal/package.json` 레이어를 추가해 npm ci가 portal 의존성까지 설치한다.
+- **이유**: node 24 런타임이 이미 이미지에 포함되어 이미지 추가 없이 스택 단순성을 유지한다. 트레이드오프: dev 전용 구성 — 프로덕션 빌드 산출물(dist) 정적 서빙은 P7 nginx 단계에서 재평가한다.
+
+## D-048 — 데모 지갑 모드: VITE_DEMO_MNEMONIC 주입 + 31337 전용 가드
+
+- **결정**: 지갑 소스 2종 — (a) window.ethereum(viem `custom()` 트랜스포트), (b) 데모 지갑: `VITE_DEMO_MNEMONIC` 환경 변수 주입 + 역할 선택(deployer·executor / auditor / requester / recipient). 데모 모드는 chainId 31337이 아니면 비활성이고, **모든 쓰기 경로(서명·전송)에 `guardWriteChain()`이 적용된다**(`portal/src/chainGuard.ts` — E02가 단위 테스트). 기본값은 Hardhat 공개 기본 mnemonic이며 주석으로만 "로컬 전용"을 명시한다.
+- **이유**: E2E·Interactive Demo가 브라우저 지갑 확장 없이 결정론적으로 재현된다. 실제 개인키는 저장소가 아닌 env 주입만으로 처리한다(하드코딩 금지). 공개 mnemonic이 Vite 번들에 인라인되는 것은 31337 로컬 체인일 때만 무해하다 — build 산출물에도 인라인됨을 문서화한다(P6 Sepolia에서는 이 모드를 절대 활성화하지 않는다).
+
+## D-049 — SSE: `/api/v1/events/stream` (hijack + 1s 폴링, no-replay, heartbeat)
+
+- **결정**: `reply.hijack()` 후 1초 간격 `SELECT ... WHERE id > lastId ORDER BY id ASC LIMIT 200` 폴링으로 `event: event` + 이벤트 행 JSON을 보낸다. 연결 확립 시 `event: ready` + `lastEventId`(연결 시점의 max id — **과거 이벤트 재생 없음**)를 보내고, 15초마다 heartbeat(`: ping`), 클라이언트 재시도는 `retry: 3000`. 연결 종료 시 폴링·타이머 정리. SELECT만 실행하므로 읽기 전용 원칙(D-039 src 스캔 가드)을 통과한다. rate limit은 연결 수립 시 1회만 카운트되는 장수명 요청 1건으로 처리 — 별도 예외 없음(D-035 정책 유지).
+- **이유**: 계획서 §9의 "요청 이벤트 발생 후 30초 이내 포털 반영" 목표. no-replay는 Dashboard가 이미 폴링으로 보유한 초기 상태를 스트림으로 중복 받지 않게 하기 위함이다(클라이언트는 ready의 lastEventId 이후만 기대). heartbeat는 프록시·브라우저의 유휴 연결 종료를 방지한다. D-032이 예고한 P5 SSE 추가 지점(`buildApp()` 라우트 등록부)에 구현됐다.
+
+## D-050 — Portal 본체에는 요청 생성 화면 없음 (Demo 화면 예외)
+
+- **결정**: 요청 생성은 Portal proper 화면 없이 requester 키로 CLI/E2E에서 발생시킨다. 예외: Interactive Demo 화면(`#/demo`)은 데모 지갑으로 `Vault.requestTransfer`를 호출해 생성까지 재현할 수 있다(화면에 데모 범위임을 명시).
+- **이유**: 요청 생성 동작은 이미 컨트랙트 테스트(C01~C11)와 E2E로 검증됐다. Portal의 핵심 증명은 "감사 기회·거부권" — 감사 확인·거부·실행 UI에 집중한다.
+
+## D-051 — E2E: 결정론적 viem 스크립트 + 수동 UI 체크리스트 (브라우저 자동화 없음)
+
+- **결정**: E01/E02는 Node 24 type-stripping으로 직접 실행하는 viem 스크립트(`portal/e2e/e01-happy-path.ts`, `e02-guards.ts`, 공통 하니스 `helpers.ts`)다. Playwright 등 브라우저 자동화 의존성은 없다. UI 레이어 검증은 README/PROGRESS의 수동 체크리스트 + typecheck/build 가드로 보완한다(제한 사항으로 문서화).
+- **이유**: 무거운 의존성과 flaky 없는 결정론적 재현 — 재현 명령이 `npm run e2e:e01`/`e2e:e02` 한 줄이다. PLAN E01/E02의 핵심(지갑 제출→receipt→상태 동기화, 잘못된 제출 방지)은 체인·API 수준에서 온전히 검증 가능하다.
+
+## D-052 — E2E 시간 여행: evm_increaseTime + evm_mine, API 동기화 폴링은 매 tick 채굴
+
+- **결정**: 검토시간 경과 시뮬레이션은 `evm_increaseTime(reviewDelay + 30)` 후 `evm_mine`. Monitor 인덱싱 → Read API 동기화 대기 폴링은 매 tick `evm_mine`을 부르는 `mineEachTick` 옵션을 사용한다(E01의 4개 동기화 대기 모두).
+- **이유**: Hardhat node는 트랜잭션이 있을 때만 블록을 채굴한다 — 빈 블록이 없으면 Monitor(확정 1블록, `head − confirmations`까지 스캔, D-027)가 볼 블록이 없어 API 동기화가 진행되지 않는다. evm_mine으로 확인용 블록을 강제 생성한다.
+
+## D-053 — backend 테스트 직렬화: `node --test --test-concurrency=1`
+
+- **결정**: backend `npm test`는 `node --test --test-concurrency=1 "test/*.test.ts"`.
+- **이유**: `api.test.ts`와 `sse.test.ts`가 같은 테이블을 TRUNCATE/시드한다 — node --test의 기본 병렬 실행은 결정론적 충돌을 만든다(실측). 직렬화는 테스트를 완화하지 않는 결정론적 교정이다.
+
+## D-054 — E2E ABI에 커스텀 에러 선언 포함 (viem revert 디코딩)
+
+- **결정**: E2E의 registry/vault ABI에 `error NotAuditor()`, `WrongStatus(uint8)`, `NotExecutable(uint8)`, `NotRequester()` 등 커스텀 에러 선언을 포함한다 — Vault.execute를 통과해 전파되는 registry 에러까지 양쪽에 선언한다.
+- **이유**: viem은 호출에 사용한 ABI로만 revert data를 디코딩한다 — 선언이 없으면 `0xac336ee7` 같은 selector만 보여 "어떤 가드가 revert했는지" 단정할 수 없다. 가드 검증(E02)의 정확성이 이 선언에 의존한다.
+
+## D-055 — E02 잘못된 체인 검증 방식: chainGuard 단위 테스트 + 컨트랙트 가드 + 수동 체크리스트
+
+- **결정**: "잘못된 체인 제출 방지"는 3중으로 검증한다 — ① UI 모든 쓰기 경로의 관문인 순수 함수 `chainGuard.ts`의 단위 테스트(31337 통과, 1·11155111·137·8453 거부, expected 오버라이드), ② 컨트랙트 수준의 계정·상태 가드 E2E(NotRequester/NotAuditor/NotExecutable/WrongStatus), ③ 수동 UI 체크리스트(지갑 네트워크를 다른 체인으로 전환 시 제출 차단). 컨테이너 스택에는 제2 로컬 체인이 없으므로 live wrong-chain 제출 재현은 ③으로 한정한다(제한 사항 문서화).
+- **이유**: 제2 RPC 체인을 compose에 상시 추가하는 것은 스택 단순성 대비 이익이 작다. chainGuard는 모든 쓰기 경로의 단일 관문이라 순수 함수 단위 테스트가 핵심 보장을 직접 커버한다.

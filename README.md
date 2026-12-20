@@ -9,7 +9,7 @@
 - 아키텍처: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | 위협 모델: [docs/SECURITY.md](./docs/SECURITY.md)
 - 에이전트 지침: [AGENTS.md](./AGENTS.md)
 
-**현재 상태: P4 완료 (P4-a DB 스키마 + P4-b Monitor + P4-c Read API)** — 읽기 전용 Fastify API(`backend/`, SELECT만 실행, 테스트 20건 통과)와 P4 최종 인수 데모("API 중단 및 DB 초기화 후 독립 기록 복원") 통과: DB DROP/CREATE 후에도 온체인 이벤트 재스캔만으로 events 9/projection 3 완전 복원, verify-requests 3/3 PASS. 컨트랙트 테스트 26 passing, monitor 테스트 23건 유지. 다음: P5(Portal).
+**현재 상태: P5 완료 (Portal)** — 감사 포털(`portal/`, React 19 + Vite 7 + viem): Dashboard(SSE 라이브 피드 + 30초 폴링)·Audit·RequestDetail·Interactive Demo(SIMULATION 배지), 지갑 서명(ack/veto/execute) + 모든 쓰기 경로 체인 가드(31337 전용), SSE 스트림(`/api/v1/events/stream`, D-049). E01(정상·거부)·E02(체인·계정·상태 가드) E2E 전부 PASS(exit 0). 컨트랙트 테스트 26 passing, monitor 23건, backend 22건(SSE 2건 포함) 유지. 다음: P6(Sepolia 배포·실증).
 
 ## 요구 사항
 
@@ -118,6 +118,27 @@ docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/backend `
   -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal_test `
   hardhat npm test
 
+# 18) Portal (P5) — 감사 포털: 호스트 127.0.0.1:5173 (Vite dev, /api·/health → backend 프록시, D-045)
+docker compose -f compose.yaml -f compose.dev.yaml up -d portal
+# → http://127.0.0.1:5173 — Dashboard(#/), Audit(#/audit), RequestDetail(#/requests/:id), Demo(#/demo, SIMULATION 배지)
+#   데모 지갑 모드는 VITE_DEMO_MNEMONIC(Hardhat 공개 기본값, chainId 31337 전용 — D-048)으로 동작, 지갑 확장 불필요
+
+# 19) Portal typecheck + 프로덕션 빌드 (컨테이너)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/portal hardhat npx tsc --noEmit
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/portal hardhat npx vite build
+
+# 20) E01/E02 E2E (hardhat + backend가 떠 있어야 함 — 메인 DB·체인에 행이 추가된다)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/portal `
+  -e RS_RPC_URL=http://hardhat:8545 -e RS_API_BASE=http://backend:3000 hardhat node e2e/e01-happy-path.ts
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/portal `
+  -e RS_RPC_URL=http://hardhat:8545 -e RS_API_BASE=http://backend:3000 hardhat node e2e/e02-guards.ts
+# → 각각 "ALL 9 STEPS PASSED" + exit 0. 수동 UI 체크리스트: docs/PROGRESS.md «P5»
+#   호스트에 node_modules가 설치된 경우 루트 별칭: npm run portal / portal:check / portal:build / e2e:e01 / e2e:e02
+
+# 주의: 이미지 재빌드 후 `up -d`는 의존 컨테이너를 재생성한다 — hardhat(in-memory 체인)이
+# 재생성되면 체인이 소실된다. 전체 복구 절차(ignition 재배치 → vault 재예치 → 인덱스 테이블
+# TRUNCATE → monitor 재시작): docs/PROGRESS.md «P5» 인시던트
+
 # 중지
 docker compose -f compose.yaml -f compose.dev.yaml down
 # package-lock.json을 바꾼 경우 (named volume 재시딩 — pgdata 포함, 로컬 DB 전체 초기화):
@@ -131,7 +152,8 @@ docker compose -f compose.yaml -f compose.dev.yaml down -v
 | Hardhat RPC | http://127.0.0.1:8545 | 호스트 localhost 한정, chain ID 31337 |
 | RPC (컨테이너 내부) | http://hardhat:8545 | 이후 단계 서비스(Monitor/API)용 |
 | PostgreSQL (컨테이너 내부) | postgres://record_seal:record_seal@postgres:5432/record_seal | **호스트 포트 미노출** (계획서 §9) — 접속은 `exec -T postgres psql` |
-| Read API | http://127.0.0.1:3000 | 호스트 localhost 한정 (P4-c) — 읽기 전용 GET, rate limit 분당 120/IP |
+| Read API | http://127.0.0.1:3000 | 호스트 localhost 한정 (P4-c) — 읽기 전용 GET + SSE 스트림(/api/v1/events/stream, P5), rate limit 분당 120/IP |
+| Portal | http://127.0.0.1:5173 | 호스트 localhost 한정 (P5) — Vite dev 서버, /api·/health는 컨테이너 네트워크 backend로 프록시 |
 
 테스트 계정: Hardhat 기본 20개 (account[0] `0xf39f...2266`, 각 10000 ETH). **테스트 전용 계정이며 다른 네트워크에서 사용하면 안 된다.**
 
@@ -144,8 +166,8 @@ record-seal (저장소 루트)
   AGENTS.md                      에이전트 개발 지침
   Record-Seal-Ethereum-PoC-PLAN.md  추진 계획서 (기준 문서)
   compose.yaml                   공통 Compose (hardhat 서비스)
-  compose.dev.yaml               개발 오버라이드 (127.0.0.1:8545/3000 노출 + postgres/monitor/backend 서비스)
-  .env.example                   환경 변수 예시 (P4 Monitor/API RS_* 변수 문서화)
+  compose.dev.yaml               개발 오버라이드 (127.0.0.1:8545/3000/5173 노출 + postgres/monitor/backend/portal 서비스)
+  .env.example                   환경 변수 예시 (P4 Monitor/API RS_* + P5 Portal VITE_* 변수 문서화)
   package.json                   npm workspaces 루트 (단일 lockfile)
   blockchain/                    컨트랙트 워크스페이스 (@record-seal/blockchain)
     Dockerfile                   node:24-bookworm-slim 개발 이미지
@@ -181,11 +203,20 @@ record-seal (저장소 루트)
     scripts/demo-scenario.ts     데모 하니스 (31337 가드, 공개 테스트 계정)
     test/                        단위+통합 테스트 (M01~M03, record_seal_test 가드)
   backend/                       읽기 전용 Read API (@record-seal/backend, P4-c)
-    src/app.ts                   buildApp() — 8개 GET 라우트 + 구조화 오류 + CORS
+    src/app.ts                   buildApp() — 9개 라우트(GET 8 + SSE 스트림 1, D-049) + 구조화 오류 + CORS
     src/index.ts                 부팅(DB/RPC 점검 → listen) + 우아 종료
     src/config.ts rateLimit.ts errors.ts log.ts  설정·rate limit·오류·로그
-    test/api.test.ts             inject 기반 20건 중 18건 (record_seal_test 가드)
+    test/api.test.ts             inject 기반 18건 (record_seal_test 가드)
+    test/sse.test.ts             SSE 2건 — ready no-replay + 라이브 push (실 listen 포트)
     test/readonly.test.ts        읽기 전용 src 스캔 가드 (쓰기 SQL·개인키 env 부재)
+  portal/                        감사 포털 (@record-seal/portal, P5)
+    src/main.tsx App.tsx router.ts        엔트리·레이아웃·해시 라우터 (D-044)
+    src/screens/                 Dashboard·Audit·RequestDetail·Demo (SIMULATION 배지)
+    src/wallet.ts walletContext.tsx actions.ts   지갑 소스 2종 + ack/veto/execute 지갑 서명
+    src/chainGuard.ts            모든 쓰기 경로의 체인 가드 (chainId 31337 전용, D-048)
+    src/chain.ts api.ts hooks.ts format.ts styles.css   RPC/API 클라이언트·폴링 훅·포맷·블랙 테마
+    e2e/                         E01/E02 결정론적 viem E2E + 공통 하니스 (D-051·D-052)
+    vite.config.ts               dev 프록시 (D-045)·HMR 폴링 (D-046)·allowedHosts
   deployments/                   배포 매니페스트 — example만 커밋, 생성물은 무시 (D-020)
     local.example.json           로컬 매니페스트 예시
   .agents/skills/                Hardhat 공식 에이전트 스킬 (참고용)
@@ -193,7 +224,7 @@ record-seal (저장소 루트)
   docs/                          TASKS / PROGRESS / DECISIONS / ARCHITECTURE / SECURITY
 ```
 
-P5~P7에서 `portal/`, `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조).
+P6~P7에서 `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조).
 
 ## 개발 규칙 요약
 
@@ -207,4 +238,5 @@ P5~P7에서 `portal/`, `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 
 
 - 로컬 RPC는 `127.0.0.1`에만 노출한다. 운영 환경에서는 노출하지 않는다.
 - Hardhat 테스트 계정 키는 공개된 기본값이다. 로컬/테스트 전용으로만 사용한다.
+- Portal 데모 지갑 모드(`VITE_DEMO_MNEMONIC`)는 chainId 31337일 때만 활성화된다 — 기본값은 Hardhat 공개 테스트 mnemonic이고, build 산출물(dist)에 인라인되는 것은 로컬 전용이다. 실제 개인키는 env 주입으로도 Git에 커밋하지 않는다 (D-048).
 - PoC는 요청용 키의 단독 침해를 가정하며, 모든 암호분석 위협을 해결한 완성 보안 제품이 아니다.

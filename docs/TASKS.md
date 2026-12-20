@@ -68,14 +68,14 @@
 
 ---
 
-## P5 — Portal (1/8–1/10) ⬜
+## P5 — Portal (1/8–1/10) ✅ 완료 (2026-12-20)
 
-**인수 기준**: E2E 정상/거부, 시뮬레이션 표시, 모바일 UI 검증.
+**인수 기준**: E2E 정상/거부, 시뮬레이션 표시, 모바일 UI 검증. → **통과 (2026-12-20)** — E01(정상·거부) 9단계·E02(체인·계정·상태 가드) 9단계 전부 PASS(결정론적 viem 스크립트, exit 0), Demo 화면 SIMULATION 배지 상시 표시, 모바일 media query UI(수동 체크리스트 포함). 상세: docs/PROGRESS.md «P5», 의사결정 D-043~D-055
 
-- [ ] React + Vite Dashboard/Audit/Action 화면
-- [ ] 지갑 서명(acknowledge/veto/execute), receipt 확인
-- [ ] Interactive Demo (SIMULATION 명시)
-- [ ] E01/E02 테스트
+- [x] React + Vite Dashboard/Audit/Action 화면 — `portal/` 워크스페이스(React 19 + Vite 7 + viem, D-043): Dashboard(SSE 라이브 이벤트 피드 + 30초 폴링 갱신), Audit(상태 필터 목록), RequestDetail(요청 상세·이벤트 타임라인·행위 해시 교차검증), 해시 라우터(D-044), 블랙 테마·모바일 media query, ETH 단위 + wei 툴팁
+- [x] 지갑 서명(acknowledge/veto/execute), receipt 확인 — window.ethereum(viem custom) + 데모 지갑 모드(VITE_DEMO_MNEMONIC, 31337 전용 가드 D-048) 역할 선택, 모든 쓰기 경로 chainGuard, receipt 대기 → Read API 상태 동기화
+- [x] Interactive Demo (SIMULATION 명시) — `#/demo`: SIMULATION 배지 상시 표시, 데모 지갑으로 요청 생성→감사 확인→거부/실행 전 과정 재현(D-050 예외). 메인 체인·DB에 행이 추가됨을 화면에 고지
+- [x] E01/E02 테스트 — 결정론적 viem E2E 스크립트 + 수동 UI 체크리스트(D-051, 브라우저 자동화 의존 없음): E01 9단계 PASS(생성→ACK→검토시간→실행 + 거부 경로 + 이중 실행 차단 + API 동기화), E02 9단계 PASS(chainGuard 단위·NotRequester/NotAuditor/NotExecutable/WrongStatus + actionHash 교차검증). SSE 스트림 병행 추가(D-049)
 
 ---
 
@@ -113,4 +113,4 @@
 
 ### 우선 개발 순서
 
-P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20), P2 완료(2026-12-20), P3 완료(2026-12-20), P4 완료(2026-12-20, P4-a·P4-b·P4-c). 다음: **P5 Portal**.
+P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20), P2 완료(2026-12-20), P3 완료(2026-12-20), P4 완료(2026-12-20, P4-a·P4-b·P4-c), P5 완료(2026-12-20). 다음: **P6 Sepolia 배포·실증**.

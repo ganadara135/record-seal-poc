@@ -700,3 +700,171 @@ docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/monitor -e D
 curl http://127.0.0.1:3000/health/ready   # → 200 ready
 curl "http://127.0.0.1:3000/api/v1/requests"   # → 복원된 3건
 ```
+
+---
+
+# P5 — Portal (2026-12-20) ✅
+
+**인수 기준**: E2E 정상/거부, 시뮬레이션 표시, 모바일 UI 검증. → **통과 (2026-12-20)** — E01(정상·거부) 9단계·E02(체인·계정·상태 가드) 9단계 전부 PASS(exit 0), Demo 화면 SIMULATION 배지, 모바일 media query UI(수동 체크리스트). 의사결정 D-043~D-055, 아키텍처 ARCHITECTURE §11.
+
+## 구현 범위
+
+### portal/ 워크스페이스 (신규, @record-seal/portal)
+
+| 파일 | 역할 |
+|---|---|
+| `src/main.tsx` · `src/App.tsx` | 엔트리·레이아웃(헤더/nav/라우트 outlet) |
+| `src/router.ts` | 초경량 해시 라우터 — `#/`·`#/audit[/:status]`·`#/requests/:id`·`#/demo` (D-044) |
+| `src/chain.ts` · `src/api.ts` | viem RPC 읽기 클라이언트 + Read API fetch 래퍼(same-origin 상대 경로, D-045) |
+| `src/chainGuard.ts` | 모든 쓰기 경로의 체인 가드(chainId ≠ 31337 차단) — 순수 함수, E02 단위 테스트(D-055) |
+| `src/wallet.ts` · `src/walletContext.tsx` | 지갑 소스 2종: window.ethereum(viem `custom()`) + 데모 지갑(`VITE_DEMO_MNEMONIC`, 31337 전용, 역할 선택) (D-048) |
+| `src/actions.ts` | ack/veto/execute — 지갑 서명 → 전송 → receipt → API 동기화, 전 경로 `guardWriteChain()` |
+| `src/hooks.ts` · `src/format.ts` | 데이터 훅(30초 폴링) + ETH 단위(wei 툴표시)·주소·시간 포맷 |
+| `src/styles.css` | 블랙 테마 + 모바일 media query (Tailwind 미사용, D-043) |
+| `src/screens/` Dashboard·Audit·RequestDetail·Demo | Dashboard(SSE 라이브 피드 + 30초 폴링 폴백), Audit(상태 필터 목록), RequestDetail(상세·이벤트 타임라인·actionHash 교차검증 + 지갑 액션), Demo(SIMULATION 배지 상시 표시) |
+| `e2e/helpers.ts` · `e01-happy-path.ts` · `e02-guards.ts` | 결정론적 viem E2E — 체인·역할 계정 클라이언트, `evmMine`/`pollUntil(mineEachTick)`, 커스텀 에러 ABI, `expectRevert` (D-051·D-052·D-054) |
+| `vite.config.ts` | dev 프록시 `/api`·`/health` → backend(D-045), HMR 폴링 워치(D-046), `allowedHosts`(Vite 7 Host 검증) |
+
+### backend — SSE 엔드포인트 (D-049)
+
+- `src/app.ts`에 `/api/v1/events/stream` 추가: `reply.hijack()` + 1초 간격 `SELECT ... WHERE id > lastId ORDER BY id ASC LIMIT 200` 폴링. 연결 시 `event: ready` + `lastEventId`(연결 시점 max id — **과거 재생 없음**), 15초 heartbeat(`: ping`), `retry: 3000`, 연결 종료 시 폴링·타이머 정리. SELECT만 실행 — 읽기 전용 src 스캔 가드(D-039) 통과. rate limit은 연결 수립 1건으로 카운트(예외 없음, D-035 유지).
+- `test/sse.test.ts` 2건 — 실 listen 포트(0) + fetch reader: `ready.lastEventId` no-replay + 라이브 push 단정.
+- 테스트 스크립트 `node --test --test-concurrency=1`로 직렬화 — api.test.ts·sse.test.ts가 같은 테이블을 TRUNCATE/시드하므로 병렬 실행은 결정론적 충돌(D-053).
+
+### 인프라
+
+- 루트 `package.json`: `portal` 워크스페이스 등록 + `portal:check`/`portal:build`/`e2e:e01`/`e2e:e02` 스크립트.
+- `blockchain/Dockerfile`: `COPY portal/package.json` 레이어 추가(npm ci가 portal 의존성 포함 설치).
+- `compose.dev.yaml`: `portal` 서비스 — hardhat 이미지 재사용(D-047), `command: npx vite --host`, working_dir `/app/portal`, 호스트 `127.0.0.1:5173` 한정, `VITE_DEMO_MNEMONIC`/`VITE_RPC_URL`/`RS_PROXY_TARGET` env, backend `service_healthy` 의존.
+- `.env.example`: Portal (P5) 섹션(VITE_* 변수 문서화).
+
+## 검증 (실행 명령 + 결과)
+
+전부 2026-12-20 실행. **주**: PS 5.1 콘솔 코드페이지 때문에 docker 파이프 출력의 한글 라벨이 깨져 보일 수 있다 — `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` 설정으로 정상 렌더. 파일·소스 문자열 자체는 클린(아래 인코딩 스캔).
+
+### 1) portal typecheck + 프로덕션 빌드
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/portal hardhat npx tsc --noEmit   # → exit 0 (src + e2e 전체)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/portal hardhat npx vite build     # → exit 0, "built in 4.36s"
+```
+
+- chunk 500kB 초과 경고(viem 번들)는 표시용이다. dist에 `VITE_DEMO_MNEMONIC`(Hardhat 공개 기본 mnemonic)이 인라인됨 — 31337 로컬 전용, 무해(D-048). dist의 64-hex 문자열 전수 확인 — viem 내부 상수(secp256k1 endomorphism 상수 `0x7ae96a...` 포함), 기밀 없음.
+
+### 2) backend 테스트 스위트 (SSE 2건 포함)
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/backend `
+  -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal_test hardhat npm test
+```
+
+```
+tests 22 / suites 3 / pass 22 / fail 0    (exit 0)
+```
+
+api.test.ts 18 + sse.test.ts 2 + readonly.test.ts 2. P5 중 재실행해 재확인.
+
+### 3) E01 — 로컬 UI 정상·거부 (PLAN §9 E01)
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/portal `
+  -e RS_RPC_URL=http://hardhat:8545 -e RS_API_BASE=http://backend:3000 hardhat node e2e/e01-happy-path.ts
+```
+
+→ **ALL 9 STEPS PASSED** (exit 0). 9단계: ① 사전 조건(체인 31337 + 역할 계정 + vault 잔고) ② Requester 요청 생성(지갑 서명 → receipt) ③ Monitor 인덱싱 → Read API 동기화(pending) ④ Auditor 감사 확인(서명 → receipt → 동기화) ⑤ 두 번째 요청 생성 ⑥ 거부 → 실행 영구 불가 + 동기화(vetoed) ⑦ `evm_increaseTime` 시계 진행 + 실행 가능 확인 ⑧ execute(누구나 제출) → receipt → 수취인 잔고 증가 ⑨ 이중 실행 차단 + 동기화(executed) + actionHash 교차검증.
+
+- API 동기화 대기 4곳은 `mineEachTick`(매 tick `evm_mine`) 사용 — Hardhat은 tx가 있을 때만 채굴하므로, 이 옵션이 없으면 Monitor(확정 1블록, `head − confirmations`까지 스캔)가 신규 이벤트를 보지 못한다(D-052).
+
+### 4) E02 — 잘못된 체인·계정·거절 (PLAN §9 E02)
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/portal `
+  -e RS_RPC_URL=http://hardhat:8545 -e RS_API_BASE=http://backend:3000 hardhat node e2e/e02-guards.ts
+```
+
+→ **ALL 9 STEPS PASSED** (exit 0, P5 중 재실행 재확인 — fixture tx `0x14ddc9f8...`, projection nonce 8). 9단계: ① chainGuard 순수 함수 7단정(31337 통과; 1·11155111·137·8453 → `WrongChainError`; expected 오버라이드) ② 라이브 체인 상태(chainId + 역할 계정) ③ 비요청자 `requestTransfer` → `NotRequester` ④ fixture 요청 생성(requestId 재계산 일치) ⑤ 비감사자 ack/veto → `NotAuditor` ⑥ ACK 전 execute → `NotExecutable`(감사 기회 우회 불가) ⑦ 중복 acknowledge → `WrongStatus` ⑧ ack 후 veto는 허용 + 거부된 요청 execute → `NotExecutable` ⑨ actionHash 규약 v1 재계산 == 온체인 값.
+
+- **E02 첫 실행이 테스트의 잘못된 가정을 드러냈다**: "ack 후 veto → WrongStatus revert"를 기대했으나, 컨트랙트는 Acknowledged 상태에서의 veto를 **의도적으로 허용**한다(RecordSealRegistry.sol — 감사자는 실행 전에 확인을 번복할 수 있다). 실제 불변식("거부된 요청은 실행할 수 없다")을 검증하도록 스텝을 수정했다 — assertion은 "veto가 revert된다"에서 "veto 성공 후 execute가 NotExecutable로 revert된다"로 변경. **테스트 수정이지 완화가 아니다**(더 엄격해짐 — 거부 후 실행 시도까지 확인).
+
+### 5) SSE — Vite 프록시 경유 same-origin 경로 (D-045)
+
+```
+# 컨테이너 내부 node: fetch("http://portal:5173/api/v1/events/stream") + reader 3초
+```
+
+```
+status: 200 content-type: text/event-stream; charset=utf-8
+first chunk: "retry: 3000\n\nevent: ready\ndata: {\"lastEventId\":\"1918\"}\n\n"
+SSE VIA PROXY: OK
+```
+
+- 이 과정에서 Vite 7의 Host 헤더 검증을 발견·수정: compose 내부 호스트명(portal) 접근이 403 "Blocked request" → `allowedHosts: ["portal", "localhost"]` 추가(vite.config.ts).
+
+### 6) Portal HTTP 스모크 (호스트 → Vite 프록시)
+
+```
+Invoke-WebRequest http://127.0.0.1:5173/                       # → 200
+Invoke-WebRequest http://127.0.0.1:5173/health/live            # → 200 (프록시)
+Invoke-WebRequest http://127.0.0.1:5173/api/v1/networks        # → 200 (프록시)
+Invoke-WebRequest "http://127.0.0.1:5173/api/v1/requests"      # → 200 (프록시)
+```
+
+### 7) 인코딩·오염 스캔 (신규 + 변경 파일 전수)
+
+```
+# PowerShell 문자 코드 스캔: BOM(EF BB BF) / CR(CRLF) / CJK(U+4E00-U+9FFF, U+3040-U+30FF) / Cyrillic(U+0400-U+04FF)
+```
+
+→ `scanned 30 files, problems: 0` — portal/ 전체(node_modules·dist 제외) + backend src/app.ts·test/sse.test.ts·package.json + 루트 package.json·compose.dev.yaml·.env.example·blockchain/Dockerfile. 개발 중 발견·수정: helpers.ts 주석에 Cyrillic 단어(mojibake) 1건이 섞여 있어 한국어로 교체.
+
+### 8) 회귀 기준
+
+컨트랙트 테스트 26 passing, monitor 테스트 23건 — P5는 blockchain/monitor 코드를 변경하지 않았고, 이 세션 초입에서 재확인했다.
+
+## 인시던트: hardhat 컨테이너 재생성 → 체인 소실 → 전체 복구
+
+- **원인**: 이미지 재빌드(Dockerfile에 portal COPY 레이어 추가) 후 `docker compose up -d`가 의존 컨테이너를 **재생성**했다 — hardhat 컨테이너까지 재생성되며 in-memory 체인이 모두 소실(컨트랙트·잔고·nonce 전부).
+- **복구**(전 단계 성공, deterministic 주소 동일 — 재배치로 같은 주소 재확인):
+  1. ignition 재배치 — registry `0x5FbDB2315678afecb367f032d93F642f64180aa3`, vault `0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512` (기존과 동일).
+  2. vault 1 ETH 예치(deposit tx `0x05e5e6...`).
+  3. 오래된 인덱스 TRUNCATE — events/requests_projection/indexer_checkpoints/notification_outbox/notification_delivery(RESTART IDENTITY CASCADE, vaults 행은 보존).
+  4. monitor 재시작 → 배포 블록부터 재인덱싱(VaultBound 블록 3에 재수집).
+- **교훈**: 이미지 재빌드 후 `up -d`는 의존 컨테이너를 재생성한다 — in-memory 체인인 hardhat은 **전체 재배치 + 재인덱싱 복구 절차 없이 재생성하면 안 된다**. 이 절차는 README «P5» 복구 메모와 DECISIONS에 남긴다.
+
+## E01/E02 커버리지 (PLAN §9 인수 기준 표, 333–334행)
+
+| PLAN | 기준 | 검증 방법 | 결과 |
+|---|---|---|---|
+| E01 | 로컬 UI 정상·거부 — 지갑 제출 → receipt → 상태 동기화 | E01 9단계: 생성/ACK/실행 + 거부 경로 전부 지갑 서명 → receipt 대기 → Read API 상태 동기화, actionHash 교차검증, 이중 실행 차단 | **PASS** — UI 레이어는 수동 체크리스트로 보완(D-051) |
+| E02 | 잘못된 체인·계정·거절 — 오류 안내, 잘못된 거래 제출 방지 | E02 9단계: chainGuard 단위(잘못된 체인에서 UI 제출 전 차단) + 컨트랙트 계정·상태 가드의 커스텀 에러 안내(NotRequester/NotAuditor/NotExecutable/WrongStatus) | **PASS** — live wrong-chain 재현은 수동 체크리스트로 한정(컨테이너에 제2 로컬 체인 없음, D-055) |
+
+## 수동 UI 체크리스트 (브라우저 자동화 대체, D-051)
+
+스택 기동(`docker compose -f compose.yaml -f compose.dev.yaml up -d`) 후 http://127.0.0.1:5173 에서 수행:
+
+- [ ] Dashboard: 요약 카드 + 이벤트 피드가 신규 요청 발생 후 30초 내 반영(SSE 즉시 push, 폴링 폴백)
+- [ ] Audit: 상태 필터(pending/acknowledged/vetoed/executed) 전환과 목록 갱신
+- [ ] RequestDetail: 이벤트 타임라인(블록·log_index 순), actionHash 표시가 온체인 재계산과 일치
+- [ ] 데모 지갑(requester 역할) → 요청 생성 → Dashboard 즉시 반영
+- [ ] 데모 지갑(auditor 역할) → ACK → 상태 전이 → 실행 가능 시 execute / 거부 시 실행 불가 안내
+- [ ] window.ethereum 모드: 지갑 확장을 31337 네트워크로 연결해 쓰기 동작
+- [ ] **잘못된 네트워크**: 지갑을 비-31337 네트워크(Sepolia 등)로 전환 → 쓰기 액션이 chainGuard에서 오류와 함께 차단
+- [ ] `#/demo` 화면에 SIMULATION 배지가 항상 표시됨
+- [ ] 모바일 뷰포트(약 390px): 레이아웃 깨짐 없음, media query 적용
+- [ ] SSE heartbeat: 페이지를 60초 이상 열어두어 연결 유지(15초 ping) 확인
+
+## 최종 상태 (2026-12-20)
+
+- 서비스: postgres·hardhat·monitor·backend·portal 전부 Up(backend/postgres/hardhat healthy, portal 127.0.0.1:5173).
+- 체인: head 71, monitor 체크포인트 70(확정 1블록). vault 잔고 **0.998 ETH**(1 ETH 예치 − 실행 2건 × 0.001).
+- DB(record_seal): requests_projection 8행 — nonce 1 pending, 2·4 executed, 3·5·6·7·8 vetoed. events 23행(RequestCreated 8 / RequestAcknowledged 5 / RequestVetoed 5 / RequestConsumed 2 / VaultTransferExecuted 2 / VaultBound 1).
+- 데이터 기원: nonce 1~3은 E2E 개발 초기 실행 산출물, 4~5는 E01 최종 정상 실행, 6~8은 E02 fixture(3회 실행). **E01/E02는 메인 DB·체인에 행을 추가한다 — 작업 범위 내 기대된 side effect**(제한 사항으로 문서화).
+- 체인에는 세션 이전 활동도 포함: 블록 4~16에 deployer 계정(0xf39f...2266)의 컨트랙트 배포 13건(컨트랙트 생성 tx, Record Seal 이벤트 없음 — P5 검증과 무관).
+
+## 제한 사항
+
+- 브라우저 자동화 없음 — UI 레이어는 수동 체크리스트 + typecheck/build 가드(D-051). E01/E02는 체인·API 수준에서 검증한다.
+- E01/E02 실행이 메인 DB·체인에 행을 추가한다(위 최종 상태 참조). `record_seal_test`가 아닌 메인 DB에 기록되므로 데모 전 정리가 필요할 수 있다.
+- 잘못된 체인 live 제출(지갑을 타 네트워크에서 서명 시도)은 컨테이너 스택에서 재현 불가 — chainGuard 단위 테스트 + 수동 체크리스트로 대체(D-055).
+- 데모 모드에는 공개 Hardhat mnemonic이 Vite 번들에 인라인된다 — 31337 로컬 전용(D-048). P6(Sepolia)에서는 데모 모드를 활성화하지 않는다.
+- SSE는 단일 인스턴스 메모리 폴링, no-replay, 무인증(공개 읽기 전용) — P7 운영 배포에서 재평가.

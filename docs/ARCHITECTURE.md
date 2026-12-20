@@ -229,6 +229,7 @@ P4-c에서 추가. 계획서 §5.2의 조회 API를 **읽기 전용**으로 구�
 | `/api/v1/requests/:id` | `requests_projection` ⋈ `events` | char(66)=0x+64hex 검증, 이벤트 이력은 블록·log_index 순 |
 | `/api/v1/monitor/status` | `indexer_checkpoints` + `notification_outbox`/`notification_delivery` + RPC | lag(head−last_block), pending/failed/delivered, 최근 발송 5건 |
 | `/api/v1/events` | `events` | chainId/contract/블록 범위 필터, 동일 페이지네이션 |
+| `/api/v1/events/stream` | `events` | **SSE(P5, D-049)** — hijack + 1초 폴링, no-replay(`ready.lastEventId`), 15초 heartbeat, rate limit은 연결 1건으로 카운트 |
 
 오류는 전부 `{error:{code,message}}` 구조화(JSON), 거부 이벤트는 WARN 로그(개인키·토큰 절대 출력 안 함). rate limit은 per-IP 고정 창(분당 120, D-035)으로 `/api/*`에만 적용 — 초과 시 429 + `RateLimit-Limit/Remaining/Reset` 헤더. URL 길이 상한 초과 시 414.
 
@@ -236,13 +237,14 @@ P4-c에서 추가. 계획서 §5.2의 조회 API를 **읽기 전용**으로 구�
 
 | 파일 | 역할 |
 |---|---|
-| `src/app.ts` | `buildApp()` — 라우트·오류 핸들러·CORS(D-037)·URL 길이 상한 등록. P5의 SSE 추가 지점 |
+| `src/app.ts` | `buildApp()` — 라우트·오류 핸들러·CORS(D-037)·URL 길이 상한 등록. P5 SSE 라우트가 여기에 구현됐다(D-049) |
 | `src/index.ts` | 부팅: DB 연결·RPC 점검 로그 → listen(`API_HOST:API_PORT`). SIGINT/SIGTERM 우아 종료 |
 | `src/config.ts` | `DATABASE_URL`·`RS_RPC_URL`·`RS_CHAIN_ID`·`API_PORT`·`RS_RATE_LIMIT_PER_MIN`·`RS_API_CORS_ORIGIN` 파싱(.env.example «P4-c» 동기화) |
 | `src/rateLimit.ts` | 고정 창 카운터(메모리 Map, 10,000버킷 초과 시 스윕) — 순수 로직, 단위 검증은 api.test.ts |
 | `src/errors.ts` | 오류 코드 상수 + `sendError` 헬퍼 |
 | `src/log.ts` | 모니터 포맷 복사(D-034) — JSON 1줄 stdout |
 | `test/api.test.ts` | inject 기반 18건 — 전 라우트 + 가드 동작. **`record_seal_test` 가드 필수**(`test/guard.ts`) |
+| `test/sse.test.ts` | SSE 2건(P5) — 실 listen 포트 + fetch reader: `ready.lastEventId` no-replay + 라이브 push. 테스트 스크립트는 `--test-concurrency=1`(같은 테이블 TRUNCATE/시드, D-053) |
 | `test/readonly.test.ts` | src 스캔 가드 2건 — 쓰기 SQL 문·개인키 env 읽기 부재 단정 |
 
 ### 10.3 배포 구성
@@ -252,6 +254,54 @@ P4-c에서 추가. 계획서 §5.2의 조회 API를 **읽기 전용**으로 구�
 
 ### 10.4 한계 (의도된 범위 축소)
 
-- SSE 스트림 없음 — JSON 폴링으로 대체, P5에서 추가(D-032).
-- rate limit은 단일 인스턴스 메모리(D-035), DB 계정 권한 분리는 P7 과제(현재는 소스 스캔으로 강제).
+- ~~SSE 스트림 없음~~ — P5에서 `/api/v1/events/stream`으로 추가(D-032→D-049). JSON 폴링 엔드포인트는 그대로 유지.
+- rate limit은 단일 인스턴스 메모리(D-035), DB 계정 권한 분리는 P7 과제(현재는 소스 스캔으로 강제). SSE 장수명 연결도 연결 수립 시 1회만 카운트되는 동일 정책.
 - 인증 없음 — 공개 읽기 전용. 쓰기(감사 확인·거부)는 지갑 경계에만 존재.
+
+---
+
+## 11. P5 — Portal (`portal/`)
+
+P5에서 추가. 감사 기회·거부권을 실증하는 감사 포털이다 — 지갑 서명(ack/veto/execute)은 지갑에서 직접 하고 API는 읽기 전용이다(§10 원칙 계승). UI 텍스트는 영문, 블랙 테마, 모바일은 media query(D-043).
+
+### 11.1 화면·라우트 (해시 라우터, D-044)
+
+| 라우트 | 화면 | 내용 |
+|---|---|---|
+| `#/` | Dashboard | 요약 카드(vault·상태별 요청 수) + SSE 라이브 이벤트 피드 + 30초 폴링 폴백 |
+| `#/audit[/:status]` | Audit | 상태 필터 목록(pending/acknowledged/vetoed/executed) |
+| `#/requests/:id` | RequestDetail | 요청 상세·이벤트 타임라인·행위 해시 교차검증 + ack/veto/execute 지갑 액션 |
+| `#/demo` | Interactive Demo | 데모 지갑으로 생성→감사→거부/실행 전 과정 재현, SIMULATION 배지 상시 표시(D-050) |
+
+### 11.2 지갑·체인 가드
+
+- 지갑 소스 2종(D-048): window.ethereum(viem `custom()` 트랜스포트) + 데모 지갑(`VITE_DEMO_MNEMONIC` env 주입, chainId 31337 전용, 역할 선택). 기본값은 Hardhat 공개 기본 mnemonic(로컬 전용).
+- `src/chainGuard.ts` — **모든 쓰기 경로의 관문**: chainId ≠ 31337이면 제출 차단(E02 단위 테스트, D-055).
+- 쓰기 흐름: 지갑 서명 → 전송 → receipt 대기 → Read API로 상태 동기화. 쓰기 코드는 지갑 경계에만 존재한다(계획서 §5.3).
+
+### 11.3 SSE 클라이언트 (Dashboard)
+
+`EventSource`로 `/api/v1/events/stream`(same-origin 프록시, D-045)에 접속한다 — `ready`의 `lastEventId` 이후 `event` 메시지만 추가하고, 연결 끊김 시 30초 폴링이 폴백이다. no-replay·heartbeat 상세는 D-049.
+
+### 11.4 E2E (`portal/e2e/`)
+
+| 파일 | 내용 |
+|---|---|
+| `e01-happy-path.ts` | 9단계: 생성→ACK→검토시간 경과→실행 + 거부 경로 + 이중 실행 차단 + API 동기화 + actionHash 교차검증 |
+| `e02-guards.ts` | 9단계: chainGuard 단위(31337/1/11155111/137/8453) + NotRequester/NotAuditor/NotExecutable/WrongStatus + actionHash 교차검증 |
+| `helpers.ts` | 공통 하니스 — chain:hardhat 클라이언트, `evmMine`, `pollUntil(mineEachTick)`(D-052), 커스텀 에러 선언 ABI(D-054), `expectRevert`(오류 사슬 매칭) |
+
+실행: `npm run e2e:e01` / `npm run e2e:e02`(Node 24 type-stripping, 상대 import는 `.ts` 확장자 필수). 브라우저 자동화 의존 없음 — UI는 수동 체크리스트로 보완(D-051, 제한 사항: README «P5»).
+
+### 11.5 배포 구성 (dev)
+
+- compose.dev.yaml `portal` 서비스: hardhat 이미지 재사용(D-047), `command: npx vite --host`, working_dir `/app/portal`, 호스트 `127.0.0.1:5173` 한정(D-038 계승), backend `service_healthy` 의존.
+- env: `VITE_DEMO_MNEMONIC`(공개 기본값, D-048)·`VITE_RPC_URL=http://127.0.0.1:8545`·`RS_PROXY_TARGET=http://backend:3000`.
+- Vite: dev 프록시 `/api`·`/health` → backend(D-045), HMR 폴링 워치(D-046), `allowedHosts: ["portal", "localhost"]`(Vite 7 Host 헤더 검증).
+
+### 11.6 한계 (의도된 범위 축소)
+
+- 브라우저 자동화 없음 — UI 레이어는 수동 체크리스트 + typecheck/build 가드(D-051).
+- E01/E02는 메인 DB·체인에 행을 추가한다(개발 산출물 — PROGRESS «P5»에 내역 기록).
+- 데모 모드에는 공개 Hardhat mnemonic이 번들에 인라인된다 — 31337 로컬 체인일 때만 무해(D-048).
+- SSE는 단일 인스턴스·no-replay·무인증(공개 읽기 전용) — P7 운영 배포에서 재평가.
