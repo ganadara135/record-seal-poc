@@ -7,11 +7,11 @@
 - 계획서: [Record-Seal-Ethereum-PoC-PLAN.md](./Record-Seal-Ethereum-PoC-PLAN.md)
 - 작업 목록: [docs/TASKS.md](./docs/TASKS.md) | 진행 기록: [docs/PROGRESS.md](./docs/PROGRESS.md) | 의사결정: [docs/DECISIONS.md](./docs/DECISIONS.md)
 - 로컬 테스트 절차(사용자 가이드): [docs/LOCAL-TESTING.md](./docs/LOCAL-TESTING.md)
-- Sepolia 배포 런북: [docs/SEPOLIA.md](./docs/SEPOLIA.md) (P6 준비 완료 — 배포 실행은 사용자 승인 대기)
+- Sepolia 배포 런북: [docs/SEPOLIA.md](./docs/SEPOLIA.md) (P6 완료 — Registry/Vault Etherscan verified, E03 5권리 근거 수집)
 - 아키텍처: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | 위협 모델: [docs/SECURITY.md](./docs/SECURITY.md)
 - 에이전트 지침: [AGENTS.md](./AGENTS.md)
 
-**현재 상태: P5 완료 (Portal)** — 감사 포털(`portal/`, React 19 + Vite 7 + viem): Dashboard(SSE 라이브 피드 + 30초 폴링)·Audit·RequestDetail·Interactive Demo(SIMULATION 배지), 지갑 서명(ack/veto/execute) + 모든 쓰기 경로 체인 가드(31337 전용), SSE 스트림(`/api/v1/events/stream`, D-049). E01(정상·거부)·E02(체인·계정·상태 가드) E2E 전부 PASS(exit 0). 컨트랙트 테스트 26 passing, monitor 23건, backend 22건(SSE 2건 포함) 유지. 다음: P6(Sepolia 배포·실증).
+**현재 상태: P6 완료 (Sepolia 배포·실증)** — RecordSealRegistry `0x5AAf...8b46` · RecordSealVault `0xaAb5...e106` Sepolia 배포 + Etherscan 소스 검증(Exact Match). E03 5개 권리(인지·감사·검토시간·거부·실행) Explorer 근거 전부 통과 — [docs/SEPOLIA.md](./docs/SEPOLIA.md) · [docs/PROGRESS.md](./docs/PROGRESS.md) «P6». 로컬 스택(P1~P5: 컨트랙트 26 passing, monitor 23, backend 22, E01/E02 E2E PASS) 유지. 다음: P7(운영 배포 — 별도 승인 범위).
 
 ## 요구 사항
 
