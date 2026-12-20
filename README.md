@@ -9,7 +9,7 @@
 - 아키텍처: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | 위협 모델: [docs/SECURITY.md](./docs/SECURITY.md)
 - 에이전트 지침: [AGENTS.md](./AGENTS.md)
 
-**현재 상태: P2(Registry/Vault 핵심) 완료** — ACK Mode 상태 전이, actionHash 규약, C01~C11 테스트(24 passing) 검증됨. Sepolia 배포(P6)는 아직 진행하지 않았다.
+**현재 상태: P3(불변 조건·경계 테스트 + viem SDK) 완료** — C01~C11 + P3 보강 테스트(26 passing), 로컬 시나리오 CLI(5/5 PASS), 배포 매니페스트 검증됨. Sepolia 배포(P6)는 아직 진행하지 않았다.
 
 ## 요구 사항
 
@@ -54,6 +54,10 @@ docker compose -f compose.yaml -f compose.dev.yaml exec -T hardhat node scripts/
 # 7) typecheck
 docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx tsc --noEmit
 
+# 8) 로컬 시나리오 CLI — 감사 흐름 전체 재현·입증 (노드 up 상태에서, 컨테이너 내부 실행)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -e RS_RPC_URL=http://hardhat:8545 hardhat node ../packages/sdk/src/scenario.ts
+# → 5스텝 [PASS] + 요약, 실패 시 exit 1 (상세: packages/sdk/README.md)
+
 # 중지
 docker compose -f compose.yaml -f compose.dev.yaml down
 # package-lock.json을 바꾼 경우 (named volume 재시딩):
@@ -92,13 +96,19 @@ record-seal (저장소 루트)
     test/Counter.ts              viem/node:test 테스트
     ignition/modules/RecordSeal.ts   로컬 배포 모듈 (Registry→Vault→bind)
     scripts/check-node.ts        RPC 스모크 (viem)
+    scripts/export-manifest.ts   Ignition 산출물 → 배포 매니페스트 생성
     scripts/healthcheck-rpc.mjs  컨테이너 healthcheck
+  packages/sdk/                  viem 기반 로컬 시나리오 CLI (@record-seal/sdk, D-018)
+    src/scenario.ts              5스텝 감사 흐름 재현·검증 (체인 ID 31337 가드)
+    src/actionHash.ts            actionHash 규약 v1 viem 미러
+  deployments/                   배포 매니페스트 — example만 커밋, 생성물은 무시 (D-020)
+    local.example.json           로컬 매니페스트 예시
   .agents/skills/                Hardhat 공식 에이전트 스킬 (참고용)
   .github/workflows/ci.yml       CI smoke (빌드/테스트/RPC)
   docs/                          TASKS / PROGRESS / DECISIONS / ARCHITECTURE / SECURITY
 ```
 
-P4~P7에서 `backend/`, `monitor/`, `portal/`, `packages/`, `database/`, `nginx/`, `deployments/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조).
+P4~P7에서 `backend/`, `monitor/`, `portal/`, `database/`, `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조).
 
 ## 개발 규칙 요약
 

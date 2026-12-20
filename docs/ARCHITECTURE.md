@@ -108,7 +108,7 @@ requestId  = 0x2d1f977211ea99a3b953eac15d9c75194cbb5a9baaf0825b09227d39f49dbe1a
 3. `registry.setVault(vault)` — 배포자 전용 1회 바인딩 (모듈 내 `m.call`로 자동 실행)
 
 로컬 실행: `npx hardhat ignition deploy ignition/modules/RecordSeal.ts --network hardhatMainnet`
-배포 산출물 매니페스트(`deployments/local.example.json`)는 P3에서 추가.
+배포 산출물 매니페스트는 P3에 추가됨 — `deployments/local.example.json`(스키마 예시, 커밋) + `blockchain/scripts/export-manifest.ts`(Ignition 산출물 → `deployments/local.json` 생성, 생성물은 gitignore). Ignition 산출물은 상주 HTTP 네트워크(`--network localhost`)에서만 생성된다(D-019, D-020).
 
 ## 6. 정책 파라미터
 

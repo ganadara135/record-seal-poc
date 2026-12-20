@@ -107,3 +107,27 @@
 
 - **결정**: P1의 `Counter.sol`/`Counter.t.sol`/`test/Counter.ts`는 삭제하지 않고 유지.
 - **이유**: 템플릿 스캐폴딩 회귀 기준(빌드/러너/체인 무결성)으로 유용. Record Seal 테스트(`RecordSeal.t.sol`)와 공존하며 실행 시간 영향 미미. P3 이후 정리 검토.
+
+---
+
+# P3 결정 (2026-12-20)
+
+## D-018 — packages/sdk: 순수 viem 시나리오 CLI (hardhat 의존 없음)
+
+- **결정**: `packages/sdk` 워크스페이스를 추가하고, 로컬 시나리오 CLI(`src/scenario.ts`)는 **viem만 사용**한다(hardhat 없음). 컨트랙트는 `blockchain/artifacts`의 abi+bytecode로 직접 배포하고, 계정은 Hardhat 기본 mnemonic 파생(`addressIndex`)으로 결정론적으로 얻는다.
+- **이유**: 계획서 §8 P3 "viem SDK" — P4~P5의 Monitor/API/Portal이 재사용할 오프체인 패턴(read/write/파생 requestId/해시 재계산)을 하드코딩 없는 형태로 확립. hardhat 의존을 피하면 이후 서비스에서 동일 코드가 그대로 쓰인다.
+- **안전 가드**: chain ID 31337 아니면 즉시 exit 1, mnemonic 파생 계정이 노드 `eth_accounts`와 불일치하면 즉시 exit 1(테스트 키 오사용 방지 — 계획서 §2).
+- **검증 방식**: 스텝별 PASS/FAIL + 요약, 실패 시 exit 1. 검토시간은 시간 조작 RPC 없이 실제 대기(10s 정책) — 노드는 tx 시점에만 블록을 생성하므로 대기 후 더미 tx로 체인 시계를 진행시킨다.
+- **파생**: `src/actionHash.ts`는 ActionHash.sol 규약 v1의 viem 미러 — 필드/도메인 상수 변경 시 Solidity·test/ActionHash.ts·sdk 세 곳 동시 갱신 필수.
+
+## D-019 — Ignition 배포는 `localhost` 상주 네트워크 사용
+
+- **결정**: `hardhat.config.ts`에 `localhost` HTTP 네트워크를 추가(RS_LOCALHOST_RPC_URL, 기본 `http://hardhat:8545`)하고, 배포 산출물이 필요한 흐름(Ignition → 매니페스트)은 `--network localhost`로 실행한다.
+- **이유**: HH3 Ignition 산출물(`ignition/deployments/chain-<chainId>/`)은 상주 HTTP 네트워크에만 생성되고 edr in-memory(`hardhatMainnet`)에는 생성되지 않는다(공식 문서 + 실측 확인). 매니페스트 생성 스크립트는 이 산출물을 입력으로 한다.
+- **주의**: in-memory 네트워크 배포는 시뮬레이션 목적(테스트)에만 사용 — 산출물이 남지 않는다.
+
+## D-020 — 배포 매니페스트: 예시만 커밋, 생성물은 무시
+
+- **결정**: `deployments/local.example.json`만 커밋하고, 실제 생성물 `deployments/local.json`은 `.gitignore`(`deployments/*` + `!deployments/*.example.json`)로 제외한다. 생성은 `blockchain/scripts/export-manifest.ts`(Ignition 산출물 입력, chain ID 인자)가 담당. 온체인 상태가 진실 공급원이며 매니페스트는 복구 가능한 인덱스다(계획서 §3.3).
+- **부수 수정**: 기존 `.gitignore`의 `ignition/deployments/` 패턴은 루트 고정(anchored)이라 `blockchain/ignition/deployments/`를 커버하지 못한다(git check-ignore로 실측) → 워크스페이스 경로로 수정.
+- **이유**: 매니페스트에 로컬 주소를 커밋하면 노드 재기동(상태 초기화) 후 stale 주소를 참조하는 오류가 생긴다. 예시로 스키마를 문서화하고 생성물은 환경별로 만든다. Sepolia 매니페스트(P6)는 같은 스키마 확장.

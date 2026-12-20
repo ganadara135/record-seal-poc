@@ -237,3 +237,67 @@ docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat 
 docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx tsc --noEmit
 docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat ignition deploy ignition/modules/RecordSeal.ts --network hardhatMainnet
 ```
+
+---
+
+## 2026-12-20 — P3 불변 조건 보강 + 배포 매니페스트 + viem SDK 완료
+
+### 1. 구현 범위
+
+- `contracts/RecordSeal.t.sol` — P3 보강 테스트 2건 추가 (기존 24건은 무수정):
+  - `test_P3_Atomicity_InsufficientBalanceDoesNotConsume` — 잔고 부족 revert가 요청을 소비하지 않음(C09 연결), `vm.deal` 충전 후 동일 요청 성공, 성공 후 재실행 revert(이중 지출 차단).
+  - `test_P3_RecordImmutableAfterExecution` — Executed 이후 행위 필드(requester/recipient/amount/nonce/policyId/expiresAt 등) 불변, verifyActionHash 지속 true, 수취인 잔고 delta 정확, 오프체인 ActionHash 재계산 == 저장본.
+- 배포 매니페스트: `deployments/local.example.json`(커밋), `blockchain/scripts/export-manifest.ts` + `npm run export-manifest --workspace @record-seal/blockchain` → `deployments/local.json`(gitignore). 컨트랙트 필드명은 저장소 용어에 따라 `contracts.registry` (작업 지시문의 "registrar"는 오기로 확인).
+- `.gitignore` 수정: 기존 `ignition/deployments/` 패턴은 루트 고정(anchored)이라 `blockchain/ignition/deployments/`를 커버하지 못한다(실측 git check-ignore exit 1) → 워크스페이스 경로로 수정. `deployments/*` + `!deployments/*.example.json` 추가.
+- `packages/sdk` 워크스페이스 신규 추가: `src/actionHash.ts`(ARCHITECTURE §4 규약 v1 viem 미러, 벡터 상수 주석), `src/scenario.ts`(로컬 시나리오 CLI — 배포/정상/거부/무ACK/불변성 5스텝, 체인 ID·계정 가드, 스텝별 PASS/FAIL, 실패 시 exit 1), README. 루트 `npm run scenario` 스크립트.
+- `hardhat.config.ts` — `localhost` HTTP 네트워크 추가(RS_LOCALHOST_RPC_URL, 기본 http://hardhat:8545). 이유: HH3 Ignition 산출물(ignition/deployments/chain-\<chainId\>/)은 상주 HTTP 네트워크에만 생성되고 edr in-memory(hardhatMainnet)에는 생성되지 않는다(공식 문서 + 실측).
+- Dockerfile에 `COPY packages/sdk/package.json`, 루트 package.json workspaces에 `packages/sdk` → lockfile 갱신, 이미지 재빌드 + `down -v` 재시딩.
+
+### 2. 실측으로 확정한 사실 (가정 아님)
+
+- HH3 아티팩트: `artifacts/contracts/<file>/<Name>.json`, `bytecode`는 0x문자열, abi 배열.
+- Ignition 출력: `ignition/deployments/chain-31337/`(하이픈, `chain_` 아님), `deployed_addresses.json` 키는 `RecordSealModule#<Name>`.
+- viem mnemonic 파생: 옵션명은 `index`가 아니라 `addressIndex` (m/44'/60'/0'/0/\<i\>). 계정0~3이 노드 eth_accounts와 일치함 실측. acct1 checksum은 `0x70997970C51812dc3A010C7d01b50e0d17dc79C8`.
+- Hardhat 노드는 tx가 있을 때만 블록을 생성 → 대기 중 체인 시계 동결. 시나리오는 실제 대기 후 더미 tx로 블록을 채굴해 시계를 실제 시간에 맞춘다(시간 조작 RPC 미사용).
+- packages/sdk tsconfig는 blockchain과 동일하되 `.ts` 확장자 import(Node type stripping 필수) 때문에 `allowImportingTsExtensions` + `noEmit` 추가 (의도적 이탈).
+
+### 3. 검증 실행 기록 (컨테이너, 전부 실측)
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat test
+→ 26 passing (22 solidity, 4 nodejs)   exit=0
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx tsc --noEmit
+→ 0 오류 (exit 0)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/packages/sdk hardhat npx tsc --noEmit
+→ 0 오류 (exit 0)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat ignition deploy ignition/modules/RecordSeal.ts --network localhost
+→ deployed (Registry 0x5FbD...aa3, Vault 0xe7f1...512)   exit=0
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npm run export-manifest
+→ deployments/local.json 생성 (policyId 0x2e10...6319 == 크로스 언어 벡터)   exit=0
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -e RS_RPC_URL=http://hardhat:8545 hardhat node ../packages/sdk/src/scenario.ts
+→ 5/5 PASS — 소요 12.3s   exit=0
+```
+
+시나리오 재현 시 중간 수정 2건: 아티팩트 경로(`../../` → `../../../`), 검토 대기 후 체인 시계 진행(더미 tx). 수정 후 전체 재실행해 5/5 PASS 확인.
+
+### 4. 한계 / 다음 작업 (P4)
+
+- 시나리오는 로컬 노드 전용(chain ID 31337 가드). Sepolia는 P6에서 별도 지갑·정책으로.
+- 매니페스트의 roles는 하드코딩된 로컬 테스트 계정 — 네트워크별 매니페스트 분리는 P6(sepolia.example.json)에서.
+- packages/shared 통합(모노레포 공통 코드)은 P4 Monitor/API 때 재검토 (D-016 연기 유지).
+- 다음: database/migrations, Monitor(getLogs 폴링), Read API. 상세: docs/TASKS.md «P4».
+
+### 재현 명령 (P3 전체)
+
+```powershell
+cd C:\works\localLLM\sas
+docker compose -f compose.yaml -f compose.dev.yaml build hardhat
+docker compose -f compose.yaml -f compose.dev.yaml down -v
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat test
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx tsc --noEmit
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/packages/sdk hardhat npx tsc --noEmit
+docker compose -f compose.yaml -f compose.dev.yaml up -d hardhat
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat ignition deploy ignition/modules/RecordSeal.ts --network localhost
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npm run export-manifest
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -e RS_RPC_URL=http://hardhat:8545 hardhat node ../packages/sdk/src/scenario.ts
+```

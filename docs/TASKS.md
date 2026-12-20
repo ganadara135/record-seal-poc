@@ -47,14 +47,14 @@
 
 ---
 
-## P3 — 불변 조건·경계 테스트 + viem SDK (12/28–1/3) ⬜
+## P3 — 불변 조건·경계 테스트 + viem SDK (12/28–1/3) ✅ (2026-12-20 완료)
 
 **인수 기준**: 금액·수취인 변경 방지, 중복 실행 방지, 원자성 입증; 로컬 시나리오 CLI.
 
-- [ ] 경계 시간 테스트 (executableAt/expiresAt >= 경계, C08)
-- [ ] 실패 수신자/잔고 부족 revert 테스트 (C09), 재진입/동시 요청 (C11)
-- [ ] 배포 매니페스트 (deployments/local.example.json)
-- [ ] packages/sdk — viem 기반 로컬 시나리오 CLI
+- [x] 경계 시간 테스트 (executableAt/expiresAt >= 경계, C08) — P2에 이미 구현(test_C08_* 4건)
+- [x] 실패 수신자/잔고 부족 revert 테스트 (C09), 재진입/동시 요청 (C11) — P2에 이미 구현 + P3 보강 2건 추가(원자성: 실패가 요청을 소비하지 않음/충전 후 동일 요청 성공/재실행 차단, 불변성: Executed 이후 행위 필드·actionHash 불변)
+- [x] 배포 매니페스트 (deployments/local.example.json) — export-manifest 스크립트 포함. 컨트랙트 필드명은 용어 일관성 위해 `contracts.registry`
+- [x] packages/sdk — viem 기반 로컬 시나리오 CLI (5스텝 5/5 PASS, 12.3s)
 
 ---
 
@@ -113,4 +113,4 @@
 
 ### 우선 개발 순서
 
-P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20), P2 완료(2026-12-20). 다음: **P3 불변 조건·경계 테스트 보강 + viem SDK**.
+P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20), P2 완료(2026-12-20), P3 완료(2026-12-20). 다음: **P4 PostgreSQL + Monitor + API**.
