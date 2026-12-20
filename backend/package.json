@@ -1,0 +1,22 @@
+{
+  "name": "@record-seal/backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Record Seal Read API — 읽기 전용 조회 API (Fastify + pg, SELECT만 실행, 쓰기 경로 없음)",
+  "scripts": {
+    "api": "node src/index.ts",
+    "check": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "fastify": "^5.12.10",
+    "pg": "^8.23.1",
+    "viem": "^2.58.14"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "typescript": "~6.0.3"
+  }
+}

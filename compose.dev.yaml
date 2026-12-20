@@ -5,7 +5,8 @@
 # P1: 로컬 RPC 노드를 호스트 localhost에만 노출한다.
 # P4-a: postgres 서비스 추가 (계획서 §7 서비스명, §9 포트 미노출).
 # P4-b: monitor 서비스 추가 — 읽기 전용 이벤트 수집 루프 (계획서 §5.1/§7).
-#       api/portal/nginx 서비스는 이후 단계(P4-c~P7)에서 추가한다.
+# P4-c: backend(Read API) 서비스 추가 — 읽기 전용 조회 API (계획서 §5.2/§5.3).
+#       nginx 서비스는 이후 단계(P7)에서 추가한다.
 
 services:
   hardhat:
@@ -43,6 +44,46 @@ services:
         condition: service_started
     restart: unless-stopped
     # 호스트 포트 미노출 — Monitor는 HTTP 서버가 아니다 (계획서 §9).
+
+  backend:
+    # monitor와 동일한 개발 이미지를 재사용한다 (빌드 캐시 공유).
+    # 읽기 전용: 개인키 없음, DB에는 SELECT만 실행 (backend/src/app.ts 참조).
+    build:
+      context: .
+      dockerfile: blockchain/Dockerfile
+    image: record-seal-hardhat
+    command: node src/index.ts
+    working_dir: /app/backend
+    volumes:
+      # hardhat 서비스와 동일한 마운트 구성 (소스 bind mount, node_modules named volume)
+      - ./:/app
+      - node_modules:/app/node_modules
+    init: true
+    environment:
+      API_PORT: "3000"
+      # RPC 미설정 시 /health/ready의 rpc 점검은 'skipped' — 설정하면 live 점검 + vault 잔고 조회
+      RS_RPC_URL: http://hardhat:8545
+      # 컨테이너 네트워크 기준 postgres 접속 — 로컬 PoC 전용 고정 값 (.env.example «P4»)
+      DATABASE_URL: postgres://record_seal:record_seal@postgres:5432/record_seal
+      RS_RATE_LIMIT_PER_MIN: "120"
+      # P5(Portal) dev에서 Vite origin을 열 때 주석 해제:
+      # RS_API_CORS_ORIGIN: http://localhost:5173
+    ports:
+      # Read API — 호스트 127.0.0.1:3000 한정 (dev Portal 대비). 외부 노출 금지 (D-038).
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      hardhat:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      # node:24-slim에 curl이 없다 — 이미지에 포함된 node로 /health/live를 점검한다 (D-040).
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/live').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
 
   postgres:
     image: postgres:16-alpine

@@ -8,7 +8,8 @@
     "blockchain",
     "packages/sdk",
     "database",
-    "monitor"
+    "monitor",
+    "backend"
   ],
   "engines": {
     "node": ">=22.13.0"
@@ -22,6 +23,9 @@
     "ensure-test-db": "npm run ensure-test-db --workspace @record-seal/database",
     "monitor": "npm run monitor --workspace @record-seal/monitor",
     "monitor:check": "npm run check --workspace @record-seal/monitor",
-    "monitor:test": "npm run test --workspace @record-seal/monitor"
+    "monitor:test": "npm run test --workspace @record-seal/monitor",
+    "api": "npm run api --workspace @record-seal/backend",
+    "api:check": "npm run check --workspace @record-seal/backend",
+    "api:test": "npm run test --workspace @record-seal/backend"
   }
 }

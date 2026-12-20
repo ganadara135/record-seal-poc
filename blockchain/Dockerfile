@@ -26,6 +26,7 @@ COPY blockchain/package.json ./blockchain/
 COPY packages/sdk/package.json ./packages/sdk/
 COPY database/package.json ./database/
 COPY monitor/package.json ./monitor/
+COPY backend/package.json ./backend/
 RUN npm ci
 
 # 2) 샘플 컨트랙트 사전 컴파일 — solc 바이너리를 이미지 레이어에 캐싱
