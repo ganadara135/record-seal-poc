@@ -134,3 +134,39 @@ requestId  = 0x2d1f977211ea99a3b953eac15d9c75194cbb5a9baaf0825b09227d39f49dbe1a
 | C09 실패 수신자·잔고 부족 | `test_C09_FailingRecipientAndInsufficientBalance` |
 | C10 해시 검증 | `test_C10_ActionHashIntegrity`, `test_ActionHash_CrossLanguageVector`, `test/ActionHash.ts` |
 | C11 재진입·동시 요청 | `test_C11_ReentrancyAttack`, `test_C11_MultiplePendingRequests` |
+
+## 8. P4 — DB 스키마 (database/)
+
+계획서 §5.3의 구현. 러너: `database/migrate.ts`(D-022 — 파일당 트랜잭션·sha256 체크섬 가드·idempotent), 서비스: compose `postgres`(postgres:16-alpine, 호스트 포트 미노출 — D-023), 테스트 DB: `record_seal_test`(D-024). 스키마는 **복구 가능한 오프체인 인덱스**이며 진실 공급원은 온체인 상태다.
+
+### 8.1 테이블 (계획서 §5.3의 7종 + 러너용 1종)
+
+| 테이블 | 목적 | 주요 키·제약 |
+|---|---|---|
+| `schema_migrations` | 러너 관리(마이그레이션 파일 아님) — version pk, checksum(sha256), applied_at | — |
+| `chain_configs` | 체인 메타데이터(Monitor/API `/api/v1/networks`), mode는 확인 정책(provisional/safe/finalized) | chain_id pk |
+| `vaults` | 감시 대상 Vault 등록 + 인덱스 시작 블록(from_block), 정책 스냅샷 | pk (chain_id, address) |
+| `events` | 온체인 이벤트 원장(append-only, getLogs 수집 결과) | **uq (chain_id, contract_address, block_hash, tx_hash, log_index)** — §5.1 5항 중복 제거 키 |
+| `requests_projection` | 이벤트로 재구축 가능한 요청 상태 뷰 | request_id char(66) pk, status CHECK |
+| `indexer_checkpoints` | 재시작·복구 스캔 지점, contract_address NULL=전역 | uq **NULLS NOT DISTINCT** (chain_id, contract_address) |
+| `notification_outbox` | 트랜잭션 outbox — 이벤트 처리와 함께 기록되는 발송 대기열 | notification_id unique(결정론적 파생), event_id fk, status CHECK |
+| `notification_delivery` | 발송 시도 이력(성공/실패/지연 로그) | outbox_id fk |
+
+보조 인덱스: events (chain_id, contract_address, block_number)·(event_name), requests_projection (chain_id, vault)·(status), notification_outbox (status, available_at).
+
+### 8.2 정규화·제약 규약 (D-025)
+
+- 주소는 **0x 소문자 hex**로 저장(비교·조인 안정성, 표시 시 재계산). bytes32/해시는 char(66). 금액은 numeric(78,0) — uint256 최대치 정확 저장.
+- 상태 열은 CHECK로 고정: projection `pending/acknowledged/vetoed/executed`, outbox `pending/delivered/failed`. **Expired는 파생 상태라 저장하지 않는다**(컨트랙트와 동일 — ts >= expires_at).
+- events 수집은 `INSERT ... ON CONFLICT DO NOTHING`. reorg로 다른 block_hash면 새 행 — canonical 여부는 projection 재계산으로 판단(§5.1 6항).
+- 민감한 값(개인키·토큰·개인정보·알림 시드)은 어떤 테이블에도 저장하지 않는다(§5.3).
+
+### 8.3 projection 규칙 초안 (P4-b Monitor 구현 대상)
+
+- `RequestCreated` → 행 생성(status=pending, requester/recipient/amount/nonce/expires_at/action_hash는 이벤트 args 기준)
+- `RequestAcknowledged` → status=acknowledged + ack_at 기록
+- `RequestVetoed` → status=vetoed (비가역)
+- `RequestConsumed`·`VaultTransferExecuted` → status=executed (비가역)
+- `last_event_block` = 해당 요청에 반영된 마지막 이벤트 블록 — 재시작/재스캔 경계
+- 실제 실행 검증은 컨트랙트 재읽기(getRequest/canExecute) — 캐시로 자금 실행을 승인하지 않는다(§5.1 8항)
+- 알림 ID: 이벤트 키(chain_id, contract_address, block_hash, tx_hash, log_index)에서 결정론적 파생 — 중복 전달에도 논리적 발송 1회(§5.1 7항)

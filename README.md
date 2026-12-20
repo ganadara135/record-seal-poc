@@ -9,7 +9,7 @@
 - 아키텍처: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | 위협 모델: [docs/SECURITY.md](./docs/SECURITY.md)
 - 에이전트 지침: [AGENTS.md](./AGENTS.md)
 
-**현재 상태: P3(불변 조건·경계 테스트 + viem SDK) 완료** — C01~C11 + P3 보강 테스트(26 passing), 로컬 시나리오 CLI(5/5 PASS), 배포 매니페스트 검증됨. Sepolia 배포(P6)는 아직 진행하지 않았다.
+**현재 상태: P4-a(DB 스키마 + 마이그레이션 러너 + postgres 서비스) 완료** — 테이블 8종 스키마, idempotent 커스텀 러너(체크섬 가드), 테스트 DB 격리 스크립트 검증됨. 컨트랙트 테스트 26 passing 유지. Monitor/API(P4-b)와 Sepolia 배포(P6)는 아직 진행하지 않았다.
 
 ## 요구 사항
 
@@ -58,9 +58,26 @@ docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx tsc --no
 docker compose -f compose.yaml -f compose.dev.yaml run --rm -e RS_RPC_URL=http://hardhat:8545 hardhat node ../packages/sdk/src/scenario.ts
 # → 5스텝 [PASS] + 요약, 실패 시 exit 1 (상세: packages/sdk/README.md)
 
+# 9) PostgreSQL 시작 (P4-a — 호스트 포트 미노출, 컨테이너 네트워크 전용)
+docker compose -f compose.yaml -f compose.dev.yaml up -d postgres
+
+# 10) DB 마이그레이션 적용 (컨테이너 내부, DATABASE_URL은 compose 네트워크 기준)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/database `
+  -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal `
+  hardhat node migrate.ts
+# → 적용/skip 건수 출력, 재실행 idempotent, 적용된 파일 변경 시 exit 1 (체크섬 가드)
+
+# 11) 테스트 DB(record_seal_test) 준비 + 마이그레이션 (복구/삭제 테스트용, AGENTS.md)
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/database `
+  -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal `
+  hardhat node scripts/ensure-test-db.ts --migrate
+
+# 12) DB 확인 (exec만 허용 — 포트 미노출 정책)
+docker compose -f compose.yaml -f compose.dev.yaml exec -T postgres psql -U record_seal -d record_seal -c "\dt"
+
 # 중지
 docker compose -f compose.yaml -f compose.dev.yaml down
-# package-lock.json을 바꾼 경우 (named volume 재시딩):
+# package-lock.json을 바꾼 경우 (named volume 재시딩 — pgdata 포함, 로컬 DB 전체 초기화):
 docker compose -f compose.yaml -f compose.dev.yaml down -v
 ```
 
@@ -70,8 +87,11 @@ docker compose -f compose.yaml -f compose.dev.yaml down -v
 |---|---|---|
 | Hardhat RPC | http://127.0.0.1:8545 | 호스트 localhost 한정, chain ID 31337 |
 | RPC (컨테이너 내부) | http://hardhat:8545 | 이후 단계 서비스(Monitor/API)용 |
+| PostgreSQL (컨테이너 내부) | postgres://record_seal:record_seal@postgres:5432/record_seal | **호스트 포트 미노출** (계획서 §9) — 접속은 `exec -T postgres psql` |
 
 테스트 계정: Hardhat 기본 20개 (account[0] `0xf39f...2266`, 각 10000 ETH). **테스트 전용 계정이며 다른 네트워크에서 사용하면 안 된다.**
+
+PostgreSQL dev creds(record_seal/record_seal)는 로컬 PoC 전용 고정 값이며 실제 기밀이 아니다. 운영(P7)에서는 다른 자격증명 + Compose secrets/서버 파일로 교체한다 (.env.example «P4» 참조). 복구/삭제 테스트는 `record_seal_test` DB에서만 수행 (AGENTS.md).
 
 ## 프로젝트 구조
 
@@ -80,8 +100,8 @@ record-seal (저장소 루트)
   AGENTS.md                      에이전트 개발 지침
   Record-Seal-Ethereum-PoC-PLAN.md  추진 계획서 (기준 문서)
   compose.yaml                   공통 Compose (hardhat 서비스)
-  compose.dev.yaml               개발 오버라이드 (127.0.0.1:8545 노출)
-  .env.example                   환경 변수 예시 (P1 필수 없음)
+  compose.dev.yaml               개발 오버라이드 (127.0.0.1:8545 노출 + postgres 서비스)
+  .env.example                   환경 변수 예시 (P4-a 기준 필수 없음, P4-b 변수는 주석)
   package.json                   npm workspaces 루트 (단일 lockfile)
   blockchain/                    컨트랙트 워크스페이스 (@record-seal/blockchain)
     Dockerfile                   node:24-bookworm-slim 개발 이미지
@@ -101,6 +121,10 @@ record-seal (저장소 루트)
   packages/sdk/                  viem 기반 로컬 시나리오 CLI (@record-seal/sdk, D-018)
     src/scenario.ts              5스텝 감사 흐름 재현·검증 (체인 ID 31337 가드)
     src/actionHash.ts            actionHash 규약 v1 viem 미러
+  database/                      DB 스키마·마이그레이션 워크스페이스 (@record-seal/database)
+    migrations/001_initial_schema.sql  테이블 7종 (events uq, checkpoint NULLS NOT DISTINCT 등)
+    migrate.ts                   커스텀 러너 — 파일당 트랜잭션·sha256 체크섬 가드·idempotent
+    scripts/ensure-test-db.ts    record_seal_test 준비 + --migrate (파괴적 문 없음)
   deployments/                   배포 매니페스트 — example만 커밋, 생성물은 무시 (D-020)
     local.example.json           로컬 매니페스트 예시
   .agents/skills/                Hardhat 공식 에이전트 스킬 (참고용)
@@ -108,7 +132,7 @@ record-seal (저장소 루트)
   docs/                          TASKS / PROGRESS / DECISIONS / ARCHITECTURE / SECURITY
 ```
 
-P4~P7에서 `backend/`, `monitor/`, `portal/`, `database/`, `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조).
+P4-b~P7에서 `backend/`, `monitor/`, `portal/`, `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조).
 
 ## 개발 규칙 요약
 

@@ -131,3 +131,40 @@
 - **결정**: `deployments/local.example.json`만 커밋하고, 실제 생성물 `deployments/local.json`은 `.gitignore`(`deployments/*` + `!deployments/*.example.json`)로 제외한다. 생성은 `blockchain/scripts/export-manifest.ts`(Ignition 산출물 입력, chain ID 인자)가 담당. 온체인 상태가 진실 공급원이며 매니페스트는 복구 가능한 인덱스다(계획서 §3.3).
 - **부수 수정**: 기존 `.gitignore`의 `ignition/deployments/` 패턴은 루트 고정(anchored)이라 `blockchain/ignition/deployments/`를 커버하지 못한다(git check-ignore로 실측) → 워크스페이스 경로로 수정.
 - **이유**: 매니페스트에 로컬 주소를 커밋하면 노드 재기동(상태 초기화) 후 stale 주소를 참조하는 오류가 생긴다. 예시로 스키마를 문서화하고 생성물은 환경별로 만든다. Sepolia 매니페스트(P6)는 같은 스키마 확장.
+
+---
+
+# P4-a 결정 (2026-12-20)
+
+## D-021 — database 워크스페이스 구성 (SQL + 스크립트 전용)
+
+- **결정**: 루트 npm workspaces에 `database` 추가 (`@record-seal/database`). 의존성은 러너 실행용 `pg` 하나이고 런타임 서비스 코드는 두지 않는다. 루트 package.json에 `migrate`/`ensure-test-db` 스크립트 별칭 추가.
+- **이유**: 계획서 §7 트리의 `database/migrations/`는 스키마 중심이고, 런타임 서비스(monitor/backend)의 pg 의존성은 각 서비스가 직접 보유한다(서비스별 버전 결합). 다만 migrate 실행 스크립트가 필요한 위치라 package.json을 가진 워크스페이스가 최소 구성이다. Node 24 type stripping으로 .ts 직접 실행(packages/sdk와 동일 패턴).
+- **영향**: blockchain/Dockerfile의 COPY 레이어에 `database/package.json` 추가. lockfile 갱신 → 이미지 재빌드 + `down -v` 재시딩(D-004 절차).
+
+## D-022 — 커스텀 마이그레이션 러너 (외부 도구 기권)
+
+- **결정**: `database/migrate.ts` 자체 구현 — `migrations/*.sql` 파일명 오름차순 적용, 파일당 단일 트랜잭션(PostgreSQL은 트랜잭션 내 DDL 허용), `schema_migrations`(version pk + sha256 checksum + applied_at) 기록, 재실행 idempotent, 적용 파일 checksum 불일치 시 경고 후 중단, 세션 advisory lock으로 동시 실행 직렬화.
+- **이유**: P4-a 목적은 "스키마 + 러너 검증"이며 테이블 8종의 순수 DDL에 ORM/추상화 도구가 필요 없다. 약 130줄·의존성 1개(pg). 체크섬 가드로 "적용된 마이그레이션 불변"을 기계적으로 강제한다(변조 시 exit 1 실측 확인).
+- **대안**: node-pg-migrate/drizzle/prisma — 의존성 증가와 JS 기반 마이그레이션 관례 불일치. 복잡도 증가 시(P7 이후) 재검토.
+
+## D-023 — postgres:16-alpine, dev creds, 호스트 포트 미노출
+
+- **결정**: compose.dev.yaml에 `postgres` 서비스 추가 — `postgres:16-alpine`(pull 확인: digest sha256:e7642ac3...), `POSTGRES_USER/PASSWORD/DB=record_seal`, `pgdata` named volume, healthcheck `pg_isready -U record_seal -d record_seal`, `restart: unless-stopped`, **호스트 포트 미노출**.
+- **이유**: 계획서 §7(서비스명 `postgres`)·§9(PostgreSQL 포트 미노출 — dev도 동일 정책). PG 16은 안정 계열이면서 `UNIQUE NULLS NOT DISTINCT`(15+, indexer_checkpoints에서 사용) 지원. dev creds record_seal/record_seal은 로컬 PoC 전용 고정 값이며 실제 기밀이 아니다 — 운영(P7)에서는 다른 자격증명 + Compose secrets/서버 파일로 교체한다(.env.example «P4» 주석 명시).
+- **디버깅**: `docker compose -f compose.yaml -f compose.dev.yaml exec -T postgres psql -U record_seal -d record_seal` (exec만 허용).
+- **주의**: `docker compose down -v`는 pgdata도 삭제한다 — 로컬 DB 상태 전체 초기화. 이는 P4 인수 기준 "DB 초기화 후 독립 기록 복원" 테스트와 정합하며, node_modules 재시딩(D-004)과 함께 수행된다.
+
+## D-024 — 테스트 DB 격리 (record_seal_test)
+
+- **결정**: `database/scripts/ensure-test-db.ts` — `record_seal_test` 존재 보장(pg_database 조회 → 없으면 CREATE DATABASE, idempotent) 후 `--migrate` 인자로 마이그레이션 적용(자식 프로세스, 종료 코드 전파). 대상 DB 이름은 `record_seal_test`로 고정, 그 외 인자 거부, DROP/ALTER 등 파괴적 문은 어떤 경로로도 실행하지 않는다.
+- **이유**: AGENTS.md "로컬 기록 삭제 및 장애 후 복구 테스트는 생성한 테스트 DB·테스트 계정에서만 수행" (계획서 §9). 복구/삭제 테스트가 주 DB(record_seal)를 accident로 훼손하는 것을 스크립트 수준에서 차단한다.
+- **사용**: 컨테이너에서 `run --rm -w /app/database -e DATABASE_URL=... hardhat node scripts/ensure-test-db.ts --migrate`.
+
+## D-025 — 스키마 키·정규화 결정
+
+- **events 중복 제거 키**: `UNIQUE (chain_id, contract_address, block_hash, tx_hash, log_index)` — 계획서 §5.1 5항. 수집은 `INSERT ... ON CONFLICT DO NOTHING` 사용(P4-b). reorg로 같은 log 위치가 다른 block_hash를 가지면 새 행이 되고, canonical 여부는 projection 재계산으로 판단한다(§5.1 6항).
+- **indexer_checkpoints**: `contract_address NULL = 체인 전역`, `UNIQUE NULLS NOT DISTINCT` — 기본 UNIQUE는 NULL을 서로 다른 값으로 취급해 전역 행이 중복될 수 있어 PG 15+ 구문으로 고정.
+- **정규화**: 주소는 0x 소문자 hex로 저장(비교·조인 안정성, 표시 시 재계산), bytes32/해시는 char(66), 금액은 numeric(78,0) — uint256 최대치(78자리) 정확 저장.
+- **상태 열**: CHECK 제약으로 값 집단 고정 — projection: pending/acknowledged/vetoed/executed, outbox: pending/delivered/failed. Expired는 파생 상태라 저장하지 않는다(컨트랙트와 동일).
+- **민감정보**: 어떤 테이블에도 개인키·토큰·개인정보·알림 시드를 저장하지 않는다(계획서 §5.3). DB는 복구 가능한 인덱스이며 진실 공급원은 온체인이다.

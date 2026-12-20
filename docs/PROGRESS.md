@@ -301,3 +301,107 @@ docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat 
 docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npm run export-manifest
 docker compose -f compose.yaml -f compose.dev.yaml run --rm -e RS_RPC_URL=http://hardhat:8545 hardhat node ../packages/sdk/src/scenario.ts
 ```
+
+---
+
+## 2026-12-20 — P4-a DB 기반 (스키마 + 마이그레이션 러너 + postgres 서비스) 완료
+
+### 1. 구현 범위
+
+- `database/` 워크스페이스 신규 (`@record-seal/database`): SQL + 스크립트 전용, 의존성 `pg` ^8.23.1 하나. 루트 workspaces + Dockerfile COPY 레이어 + 루트 `migrate`/`ensure-test-db` 스크립트 별칭 추가.
+- `database/migrations/001_initial_schema.sql` — 테이블 7종 + 제약/인덱스: chain_configs, vaults, events(중복 제거 uq 5열 키), requests_projection(status CHECK), indexer_checkpoints(UNIQUE NULLS NOT DISTINCT), notification_outbox, notification_delivery. 스키마 설계: docs/ARCHITECTURE.md §8, 결정: D-021~D-025.
+- `database/migrate.ts` — 커스텀 러너(D-022): 파일명 오름차순, 파일당 단일 트랜잭션, `schema_migrations`(version pk + sha256 checksum) 기록, 재실행 idempotent, 체크섬 불일치 시 exit 1, 세션 advisory lock 직렬화. `schema_migrations` 테이블 자체는 러너가 생성·관리.
+- `database/scripts/ensure-test-db.ts` — `record_seal_test` 존재 보장(idempotent CREATE DATABASE) + `--migrate`(자식 프로세스, 종료 코드 전파). 대상 DB명 고정 가드, 파괴적 문 없음(D-024).
+- `compose.dev.yaml` — `postgres` 서비스(postgres:16-alpine, dev creds record_seal, `pgdata` 볼륨, healthcheck `pg_isready`, **호스트 포트 미노출**) + `pgdata` 볼륨 선언. hardhat 서비스는 무수정.
+- `.env.example` — «P4» 섹션: DATABASE_URL 규칙(컨테이너 네트워크 기준), dev creds 정책, 테스트 DB 안내, Monitor/API 플레이스홀더(RS_RPC_URL 등, P4-b 실제 사용).
+- `blockchain/Dockerfile` — `COPY database/package.json ./database/` 추가(npm ci용).
+- 문서: TASKS «P4» 첫 항목 체크, DECISIONS D-021~D-025, ARCHITECTURE §8, README.
+
+### 2. 검증 실행 기록 (컨테이너, 전부 실측)
+
+환경: git 트리 clean(시작 시점), `postgres:16-alpine` pull 성공(digest sha256:e7642ac3e515...).
+
+```
+npm.cmd install --package-lock-only
+→ package-lock.json 갱신: database 워크스페이스 + pg 8.23.1/@types/pg/pg-protocol/pg-types 외 트리 추가 (exit 코드는 PS 5.1의 esbuild install-script stderr 경고로 1 — lockfile 변경은 git diff로 확인: +176줄)
+
+docker compose -f compose.yaml -f compose.dev.yaml build hardhat
+→ Image record-seal-hardhat Built (npm ci가 git+https resolved로 성공 — D-008 교체 유효)
+
+docker compose -f compose.yaml -f compose.dev.yaml down -v
+docker compose -f compose.yaml -f compose.dev.yaml up -d postgres hardhat
+→ record-seal-hardhat-1   Up (healthy)   127.0.0.1:8545->8545/tcp
+→ record-seal-postgres-1  Up (healthy)   5432/tcp   ← 호스트 미노출 확인
+
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/database \
+  -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal hardhat node migrate.ts
+→ apply: 001_initial_schema.sql ... / ok / OK: 적용 1건, skip 0건 (전체 1건)   exit=0
+
+(재실행)
+→ skip: 001_initial_schema.sql (이미 적용됨) / OK: 적용 0건, skip 1건 (전체 1건)   exit=0
+
+docker compose ... exec -T postgres psql -U record_seal -d record_seal -c "\dt"
+→ 8 rows: chain_configs, events, indexer_checkpoints, notification_delivery,
+  notification_outbox, requests_projection, schema_migrations, vaults
+
+psql 제약 조건 조회:
+→ events.uq_events_log_position = UNIQUE (chain_id, contract_address, block_hash, tx_hash, log_index)
+→ indexer_checkpoints.uq_indexer_checkpoints = UNIQUE NULLS NOT DISTINCT (chain_id, contract_address)
+→ requests_projection/notification_outbox status CHECK, notification_id UNIQUE — 전부 설계대로
+→ 보조 인덱스: events(chain_id,contract_address,block_number)·(event_name),
+  requests_projection(chain_id,vault)·(status), notification_outbox(status,available_at)
+
+docker compose ... run --rm -w /app/database -e DATABASE_URL=... hardhat node scripts/ensure-test-db.ts --migrate
+→ 접속: user=record_seal, database=record_seal / ok: record_seal_test 생성 /
+  apply: 001_initial_schema.sql / OK: 적용 1건   exit=0
+(재실행)
+→ skip: 데이터베이스 record_seal_test 이미 존재 / skip: 001_initial_schema.sql (이미 적용됨)   exit=0
+
+pg_database: postgres / record_seal / record_seal_test (3 rows)
+
+# 체크섬 변조 감지 테스트 (파일 임의 수정 후):
+docker compose ... run --rm -w /app/database -e DATABASE_URL=... hardhat node migrate.ts
+→ FAIL: 체크섬 불일치: 001_initial_schema.sql
+  적용된 마이그레이션은 불변이어야 한다 — 변경 내용은 새 파일(다음 버전)로 추가한다.   exit=1
+→ 파일 복원 후 재실행: skip / exit=0 (복원 확인)
+
+docker compose ... run --rm -w /app/database hardhat npx tsc --noEmit
+→ 0 오류 (exit 0)   ← database 워크스페이스 typecheck
+
+docker compose ... run --rm hardhat npx hardhat test
+→ 26 passing (22 solidity, 4 nodejs)   exit=0   ← 회귀 유지
+```
+
+중간 수정 기록(실측):
+
+1. **용어 수정 + DB 재생성**: 마이그레이션 파일 주석의 오타성 용어("재계산" 오기)를 수정하니 체크섬 가드가 정상 동작함을 재확인하기 위해, 데이터가 없는(스키마 전용) 두 DB를 DROP 후 재생성하고 마이그레이션을 재적용했다. 최종 checksum `0d99defc...`로 record_seal/record_seal_test 일치 확인. 주석 변경은 DDL과 무관하므로 스키마 동일.
+2. **SQL 주석 오타 2건**("재오گان" 등 문자 혼입)은 적용 전 수정 완료. 최종 파일에 CJK(한자/가나/한자확장) 혼입 스캔 0건, BOM 없음, LF 전용 확인.
+3. **PS 5.1**: docker의 stderr 진행 메시지로 NativeCommandError(exit 1)가 뜨지만 실제 작업 성공 사례 다수 — 성공 판정은 출력 내용("Built", "Started", exit 코드)으로 했다.
+
+### 3. 남은 위험 / 참고
+
+- `down -v`는 pgdata도 삭제한다(로컬 DB 전체 초기화) — P4 인수 기준 "DB 초기화 후 독립 기록 복원" 테스트와 정합하지만, 의도치 않은 손실 주의.
+- 이벤트 수집(`INSERT ... ON CONFLICT DO NOTHING`), projection 갱신, outbox 발송은 P4-b Monitor 구현 범위다. 스키마만으로는 동작하지 않는다.
+- `chain_configs`/`vaults` 시딩 경로(Monitor 기동 시 자동 vs 수동 SQL)는 P4-b에서 결정.
+- postgres 호스트 미노출 정책 — 디버깅은 `exec -T postgres psql`만 허용.
+- 현재 `record-seal-hardhat-1`, `record-seal-postgres-1` 모두 up(healthy) 상태 유지.
+
+### 4. 다음 작업 (P4-b)
+
+- Monitor: getLogs 폴링/증분, 체크포인트 갱신, events 수집 + projection, outbox 기록(D-025 규칙, ARCHITECTURE §8.3).
+- Read API: Fastify + pg, 읽기 전용 엔드포인트. fastify/viem 의존성은 P4-b에서 추가.
+- 상세: docs/TASKS.md «P4».
+
+### 재현 명령 (P4-a 전체)
+
+```powershell
+cd C:\works\localLLM\sas
+npm.cmd install --package-lock-only                      # lockfile 갱신 시
+docker compose -f compose.yaml -f compose.dev.yaml build hardhat
+docker compose -f compose.yaml -f compose.dev.yaml down -v
+docker compose -f compose.yaml -f compose.dev.yaml up -d postgres hardhat
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/database -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal hardhat node migrate.ts
+docker compose -f compose.yaml -f compose.dev.yaml run --rm -w /app/database -e DATABASE_URL=postgres://record_seal:record_seal@postgres:5432/record_seal hardhat node scripts/ensure-test-db.ts --migrate
+docker compose -f compose.yaml -f compose.dev.yaml exec -T postgres psql -U record_seal -d record_seal -c "\dt"
+docker compose -f compose.yaml -f compose.dev.yaml run --rm hardhat npx hardhat test
+```

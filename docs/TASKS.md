@@ -58,11 +58,11 @@
 
 ---
 
-## P4 — PostgreSQL + Monitor + API (1/4–1/7) ⬜
+## P4 — PostgreSQL + Monitor + API (1/4–1/7) 🔶 진행 중 (P4-a 완료 2026-12-20)
 
 **인수 기준**: API 중단 및 DB 초기화 후 독립 기록 복원.
 
-- [ ] database/migrations 스키마
+- [x] database/migrations 스키마 — P4-a: 테이블 8종(chain_configs, vaults, events, requests_projection, indexer_checkpoints, notification_outbox, notification_delivery + 러너용 schema_migrations), 커스텀 러너 `database/migrate.ts`(파일당 트랜잭션·sha256 체크섬 가드·idempotent), `database/scripts/ensure-test-db.ts`(record_seal_test 격리 + --migrate), compose `postgres` 서비스(postgres:16-alpine, 호스트 포트 미노출, healthcheck) — 상세: docs/PROGRESS.md «P4-a», 의사결정 D-021~D-025
 - [ ] Monitor — getLogs 폴링/증분, 체크포인트, outbox, 재시작 복구 (M01~M03)
 - [ ] Read API (Fastify) — /health, /api/v1/networks|vaults|requests|monitor (읽기 전용)
 
@@ -113,4 +113,4 @@
 
 ### 우선 개발 순서
 
-P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20), P2 완료(2026-12-20), P3 완료(2026-12-20). 다음: **P4 PostgreSQL + Monitor + API**.
+P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20), P2 완료(2026-12-20), P3 완료(2026-12-20), P4-a 완료(2026-12-20). 다음: **P4-b Monitor**.
