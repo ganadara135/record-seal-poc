@@ -1268,3 +1268,21 @@ Acknowledged 모두 허용(실행 전까지)이라 두 시점 모두에 버튼�
   Auditor 전환(3단계 «Acknowledge»·«Veto» 공존)→ACK→4단계 «Veto now» 클릭→
   «Vetoed — permanently blocked» + 배너 «tx 0x4dee8bbf…11d530af · block #207»
   (스크린샷), 인코딩 스캔 통과. 검증용 테스트 요청 1건 추가(31337 전용).
+
+## 2026-12-22 — 데모 요청 생성 게이트 (D-073)
+
+사용자 보고: «'Contract reverted: requestTransfer' — reload 이외에 방법이
+없어?». 원인: veto 시연 후 «Act as»가 Auditor로 남아 있는 상태에서
+«Create request» 클릭 → 컨트랙트 `NotRequester` 리버트(requestTransfer는
+Vault.requester() 전용). reload는 불필요했고 역할 전환만으로 재시도
+가능했으나 UI 단서가 없었다.
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| `portal/src/screens/Demo.tsx` | 수정 | `Vault.requester()` 1회 조회(`vaultRequester`) — 활성 계정이 다르면 «Create request» 비활성 + «Switch «Act as» to Requester» 안내 |
+
+- 게이트의 기준은 온체인 `Vault.requester()` 대조 — 배포 구성이 달라도 정확.
+  조회 전에는 게이트 보류(기존 정책 조회 Effect에 추가만).
+- 검증: portal tsc 0 오류, `vite build` exit 0, **인앱 브라우저** —
+  Requester 활성화 → Auditor 전환 시 비활성+안내 문구 → 복귀 시 재활성,
+  console 오류 0건, 인코딩 스캔 통과.
