@@ -26,6 +26,18 @@ const FUND_AMOUNT_ETH = "0.01";
 type Phase = "create" | "indexing" | "ack" | "review" | "execute" | "done" | "vetoed" | "unknown";
 const PHASE_ORDER: Phase[] = ["create", "indexing", "ack", "review", "execute", "done"];
 
+// 라이프사이클 진행 바 라벨 — «지금 몇 단계인지» 한눈에 확인 (사용자 요청)
+const PHASE_LABELS: Record<Phase, string> = {
+  create: "Requester creates a transfer request",
+  indexing: "Monitor indexes the request",
+  ack: "Auditor acknowledges",
+  review: "Review window (forced delay)",
+  execute: "Execute the transfer",
+  done: "Executed — done",
+  vetoed: "Vetoed — permanently blocked",
+  unknown: "On-chain state unavailable",
+};
+
 export default function Demo() {
   const wallet = useWallet();
 
@@ -127,6 +139,11 @@ export default function Demo() {
                   : "ack";
 
   const currentIdx = PHASE_ORDER.indexOf(phase);
+  // 진행 바: vetoed/unknown은 -1 → 100% +Special 색상, 그 외 (완료스텝+1)/6
+  const stepOf = currentIdx;
+  const progressPct = stepOf < 0 ? 100 : ((stepOf + 1) / PHASE_ORDER.length) * 100;
+  const stepLabel =
+    stepOf < 0 ? PHASE_LABELS[phase] : `Step ${stepOf + 1} of ${PHASE_ORDER.length} — ${PHASE_LABELS[phase]}`;
 
   function handleError(err: unknown): void {
     if (err instanceof WrongChainError) {
@@ -262,65 +279,6 @@ export default function Demo() {
         </p>
       </div>
 
-      <details className="panel">
-        <summary>
-          <strong>Guided lifecycle — how to use this page, step by step</strong>
-        </summary>
-        <ol className="guide-list">
-          <li>
-            <strong>Connect.</strong> Click <strong>«Start with demo wallet (Requester)»</strong> — no browser extension
-            needed. The demo wallet derives accounts from the public Hardhat development mnemonic (test keys only).
-          </li>
-          <li>
-            <strong>Switch roles with «Act as».</strong> The whole lifecycle is signed from this one page by switching
-            account: Deployer/Executor (0) · <strong>Auditor (1)</strong> · Requester (2) · Recipient (3). An
-            <span className="pill pill-ok">auditor</span> badge appears only for account 1. The current signing address
-            and the Vault balance are shown next to the dropdown.
-          </li>
-          <li>
-            <strong>Step 1 — Requester creates a request.</strong> Enter amount (default 0.001 ETH), validity in seconds
-            (must satisfy <span className="mono">reviewDelay &lt; validity ≤ maxValidity</span> — the allowed range is
-            printed under the form) and recipient (defaults to the Recipient account). If the Vault balance is below the
-            amount, a <strong>«Fund vault (+0.01 ETH)»</strong> button appears. Click <strong>Create request</strong> —
-            the tx hash and block number are your proof of the <em>right to know</em> record.
-          </li>
-          <li>
-            <strong>Step 2 — indexing is automatic.</strong> The page polls every 3s; once the Monitor projects the
-            event, step 2 ticks over («indexed — status "pending"»). No click needed. The Acknowledge button in step 3
-            appears at this moment.
-          </li>
-          <li>
-            <strong>Step 3 — switch «Act as» to Auditor, then Acknowledge.</strong> The button is disabled unless the
-            connected account is the on-chain auditor — that is the <em>right to audit</em> being enforced. ACK accepts
-            the action into the review window; it moves no funds.
-          </li>
-          <li>
-            <strong>Step 4 — watch the forced delay.</strong> A progress bar counts down the review window (local
-            chain: 120s). During it, execute is locked on-chain (<span className="mono">ReviewPending</span>) — this is
-            the pre-execution audit opportunity; anyone can still inspect and veto.
-          </li>
-          <li>
-            <strong>Step 5 — Execute.</strong> When the window elapses the Execute button unlocks. Anyone may submit it
-            (permissionless) — conditions, consumption and transfer happen atomically in one transaction.
-          </li>
-          <li>
-            <strong>Step 6 — verify.</strong> «Open in Audit detail» shows the full on-chain timeline (who signed what,
-            with tx/block proofs); «Run another round» starts a fresh request.
-          </li>
-          <li>
-            <strong>Try the veto path.</strong> The Demo page has no Veto button — right after creating a request (while
-            it is still Pending, i.e. before ACK), switch «Act as» to <strong>Auditor</strong>, open the request under{" "}
-            <strong>Audit</strong> and click <strong>Veto</strong> (irreversible). Return here: within one poll you will
-            see the «permanently blocked» banner — the <em>right to veto</em> in action.
-          </li>
-          <li>
-            <strong>Good to know.</strong> This page keeps its round in memory — refreshing starts a new session
-            (earlier requests stay under Audit). Everything runs on chain 31337 with test ETH only (SIMULATION badge);
-            writes are blocked outside this chain by the same chain guard as the other screens.
-          </li>
-        </ol>
-      </details>
-
       {signingAccount === null && (
         <div className="panel">
           <h2>Connect to begin</h2>
@@ -380,6 +338,12 @@ export default function Demo() {
                 </strong>
               </span>
             </div>
+            <p className="muted small" style={{ marginBottom: 0 }}>
+              Switching the account here plays every role in one session — this is the request-key / audit-key
+              separation in action. Roles: Deployer/Executor · <strong>Auditor</strong> (only this one can
+              Acknowledge/Veto — the <span className="pill pill-ok">auditor</span> badge marks it) · Requester ·
+              Recipient.
+            </p>
           </div>
 
           {wrongNetwork && <div className="banner banner-err">WRONG NETWORK — submissions blocked outside chain 31337.</div>}
@@ -393,7 +357,25 @@ export default function Demo() {
           )}
 
           <div className="panel">
-            <h2>Guided lifecycle</h2>
+            <h2>Guided lifecycle — how to use this page, step by step</h2>
+            <div
+              className="progress"
+              role="progressbar"
+              aria-label="Lifecycle progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(progressPct)}
+            >
+              <div
+                style={{
+                  width: `${progressPct}%`,
+                  ...(phase === "vetoed" ? { background: "var(--err)" } : phase === "unknown" ? { background: "var(--warn)" } : {}),
+                }}
+              />
+            </div>
+            <p className="mono small" style={{ margin: "6px 0 0" }}>
+              {stepLabel}
+            </p>
             <ol className="stepper">
               <Step index={0} current={currentIdx} title="1 · Requester creates a transfer request" doneDesc={createTx !== null ? `tx ${shortenHash(createTx.hash, 10, 8)} · block #${createTx.blockNumber}` : undefined}>
                 <p className="step-desc">
@@ -550,6 +532,18 @@ export default function Demo() {
                 )}
               </Step>
             </ol>
+
+            <p className="muted small">
+              <strong>Try the veto path:</strong> the Demo page has no Veto button — right after creating a request
+              (while it is still Pending, i.e. before ACK), switch «Act as» to <strong>Auditor</strong>, open the
+              request under <strong>Audit</strong> and click <strong>Veto</strong> (irreversible). Return here: within
+              one poll the banner below shows the request is permanently blocked — the veto right in action.
+            </p>
+            <p className="muted small" style={{ marginBottom: 0 }}>
+              <strong>Good to know:</strong> this page keeps its round in memory — refreshing starts a new session
+              (earlier requests stay under Audit). Everything runs on chain 31337 with test ETH only, and writes are
+              blocked outside this chain by the same chain guard as the other screens.
+            </p>
 
             {phase === "vetoed" && (
               <div className="banner banner-warn">

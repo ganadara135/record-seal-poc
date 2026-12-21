@@ -619,21 +619,6 @@ tr.clickable:hover td {
   color: var(--accent);
 }
 
-.guide-list {
-  margin: 12px 0 0;
-  padding-left: 20px;
-}
-
-.guide-list li {
-  margin-bottom: 9px;
-  color: var(--muted);
-  font-size: 14px;
-}
-
-.guide-list li strong {
-  color: var(--text);
-}
-
 /* --- 모바일 (단순 media query — D-043) ------------------------------------ */
 
 @media (max-width: 860px) {
