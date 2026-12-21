@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Hash } from "viem";
-import { acknowledgeRequest, createTransferRequest, describeError, executeRequest, mineLocalBlock, type TxResult } from "../actions.ts";
+import { acknowledgeRequest, createTransferRequest, describeError, executeRequest, mineLocalBlock, vetoRequest, type TxResult } from "../actions.ts";
 import { api, type DetailResponse } from "../api.ts";
 import { DEMO_ROLES, REGISTRY_ADDRESS, REASON_NAMES, VAULT_ADDRESS, localChain, registryAbi, vaultAbi } from "../chain.ts";
 import { WrongChainError } from "../chainGuard.ts";
@@ -64,6 +64,7 @@ export default function Demo() {
 
   const [createTx, setCreateTx] = useState<TxResult | null>(null);
   const [ackTx, setAckTx] = useState<TxResult | null>(null);
+  const [vetoTx, setVetoTx] = useState<TxResult | null>(null);
   const [execTx, setExecTx] = useState<TxResult | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -238,6 +239,23 @@ export default function Demo() {
     }
   }
 
+  // 거부 (D-072): 컨트랙트는 Pending(ACK 전)·Acknowledged(검토시간 중) 모두 허용 —
+  // 실행 전까지 감사의 거부권을 데모 페이지에서 시연한다 (비가역).
+  async function veto(): Promise<void> {
+    if (signingAccount === null || signingClient === null || requestId === null) return;
+    setError(null);
+    setWrongNetwork(false);
+    setBusy(true);
+    try {
+      setVetoTx(await vetoRequest(wallet.publicClient, signingClient, signingAccount, requestId));
+      await refresh();
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function execute(): Promise<void> {
     if (signingAccount === null || signingClient === null || requestId === null) return;
     setError(null);
@@ -260,6 +278,7 @@ export default function Demo() {
     setOnchain(null);
     setCreateTx(null);
     setAckTx(null);
+    setVetoTx(null);
     setExecTx(null);
     setError(null);
     setWrongNetwork(false);
@@ -460,15 +479,25 @@ export default function Demo() {
                 {phase === "indexing" && <p className="muted small">Waiting for the indexer… (usually &lt; 5s)</p>}
               </Step>
 
-              <Step index={2} current={currentIdx} title="3 · Auditor acknowledges" doneDesc={ackTx !== null ? `tx ${shortenHash(ackTx.hash, 10, 8)} · block #${ackTx.blockNumber}` : undefined}>
+              <Step index={2} current={currentIdx} title="3 · Auditor acknowledges — or vetoes" doneDesc={ackTx !== null ? `tx ${shortenHash(ackTx.hash, 10, 8)} · block #${ackTx.blockNumber}` : vetoTx !== null ? `vetoed — tx ${shortenHash(vetoTx.hash, 10, 8)} · block #${vetoTx.blockNumber}` : undefined}>
                 <p className="step-desc">
                   The auditor reviews the recorded action and signs <span className="mono">acknowledge(requestId)</span>.
-                  ACK is the auditors acceptance to the review window — it does not move funds.
+                  ACK is the auditors acceptance to the review window — it does not move funds. Instead, the auditor can
+                  <strong> veto</strong> — permanently blocking the transfer (irreversible, allowed while the request is
+                  still Pending).
                 </p>
                 {phase === "ack" && (
                   <div className="btn-row">
                     <button className="btn-ok" disabled={busy || wallet.isAuditor !== true} onClick={() => void ack()}>
                       {busy ? "Submitting…" : "Acknowledge (Auditor key)"}
+                    </button>
+                    <button
+                      className="btn-danger"
+                      disabled={busy || wallet.isAuditor !== true}
+                      onClick={() => void veto()}
+                      title="Sign RequestVetoed — irreversible; blocks the transfer permanently"
+                    >
+                      {busy ? "Submitting…" : "Veto (Auditor key)"}
                     </button>
                     {wallet.isAuditor !== true && (
                       <span className="muted small">
@@ -518,6 +547,22 @@ export default function Demo() {
                     ) : (
                       <p className="mono">review window elapsed — request is executable.</p>
                     )}
+                    {/* 검토시간 중 거부 시연 (D-072): 컨트랙트는 Acknowledged 상태에서도 veto 허용 */}
+                    <div className="btn-row">
+                      <button
+                        className="btn-danger"
+                        disabled={busy || wallet.isAuditor !== true}
+                        onClick={() => void veto()}
+                        title="Sign RequestVetoed — irreversible; the audit opportunity of the review window"
+                      >
+                        {busy ? "Submitting…" : "Veto now (Auditor key)"}
+                      </button>
+                      <span className="muted small">
+                        {wallet.isAuditor === true
+                          ? "The review window is the audit opportunity — veto still blocks the transfer, even after ACK."
+                          : "Switch to Auditor role above to exercise the veto during this window."}
+                      </span>
+                    </div>
                   </>
                 )}
               </Step>
@@ -568,10 +613,11 @@ export default function Demo() {
             </ol>
 
             <p className="muted small">
-              <strong>Try the veto path:</strong> the Demo page has no Veto button — right after creating a request
-              (while it is still Pending, i.e. before ACK), switch «Act as» to <strong>Auditor</strong>, open the
-              request under <strong>Audit</strong> and click <strong>Veto</strong> (irreversible). Return here: within
-              one poll the banner below shows the request is permanently blocked — the veto right in action.
+              <strong>Try the veto path:</strong> switch «Act as» to <strong>Auditor</strong> and click{" "}
+              <strong>Veto</strong> in step 3 (before ACK) — or «Veto now» during the review window in step 4 (the
+              contract allows veto until execution). Veto is <strong>irreversible</strong>: the banner below then shows
+              the request is permanently blocked — the veto right in action. The same action also lives under{" "}
+              <strong>Audit</strong> → request detail.
             </p>
             <p className="muted small" style={{ marginBottom: 0 }}>
               <strong>Good to know:</strong> this page keeps its round in memory — refreshing starts a new session
@@ -582,6 +628,11 @@ export default function Demo() {
             {phase === "vetoed" && (
               <div className="banner banner-warn">
                 This request was vetoed — the transfer is permanently blocked. That is the veto right working.{" "}
+                {vetoTx !== null && (
+                  <span className="mono">
+                    tx {shortenHash(vetoTx.hash, 10, 8)} · block #{vetoTx.blockNumber}
+                  </span>
+                )}{" "}
                 <button onClick={startOver}>Run another round</button>
               </div>
             )}

@@ -125,8 +125,11 @@ export default function RequestDetail({ id }: { id: string }) {
 
   const connected = wallet.account !== null && wallet.walletClient !== null;
   const isPendingStatus = onchain !== null && onchain.status === 0;
+  // veto는 컨트랙트가 Pending·Acknowledged 모두 허용 (RecordSealRegistry.veto — 실행 전까지
+  // 거부권, D-072). ACK는 Pending에서만 가능하므로 ackEnabled는 좁게 유지한다.
+  const isVetoableStatus = onchain !== null && (onchain.status === 0 || onchain.status === 1);
   const ackEnabled = connected && wallet.isAuditor === true && isPendingStatus && pendingAction === null;
-  const vetoEnabled = ackEnabled;
+  const vetoEnabled = connected && wallet.isAuditor === true && isVetoableStatus && pendingAction === null;
   const executeEnabled = connected && onchain !== null && onchain.canExec && pendingAction === null;
 
   async function run(kind: ActionKind): Promise<void> {
@@ -302,7 +305,7 @@ export default function RequestDetail({ id }: { id: string }) {
             <button className="btn-ok" disabled={!ackEnabled} onClick={() => void run("ack")} title={ackEnabled ? "Sign RequestAcknowledged in your wallet" : "Requires: connected auditor account + on-chain status Pending"}>
               {pendingAction === "ack" ? "Acknowledge…" : "Acknowledge"}
             </button>
-            <button className="btn-danger" disabled={!vetoEnabled} onClick={() => void run("veto")} title={vetoEnabled ? "Sign RequestVetoed in your wallet — irreversible" : "Requires: connected auditor account + on-chain status Pending"}>
+            <button className="btn-danger" disabled={!vetoEnabled} onClick={() => void run("veto")} title={vetoEnabled ? "Sign RequestVetoed in your wallet — irreversible" : "Requires: connected auditor account + on-chain status Pending or Acknowledged (until executed)"}>
               {pendingAction === "veto" ? "Veto…" : "Veto"}
             </button>
             <button
