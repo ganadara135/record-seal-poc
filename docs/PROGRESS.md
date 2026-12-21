@@ -1286,3 +1286,17 @@ Vault.requester() 전용). reload는 불필요했고 역할 전환만으로 재�
 - 검증: portal tsc 0 오류, `vite build` exit 0, **인앱 브라우저** —
   Requester 활성화 → Auditor 전환 시 비활성+안내 문구 → 복귀 시 재활성,
   console 오류 0건, 인코딩 스캔 통과.
+
+## 2026-12-22 — 운영 데모 체인 계획 변경: 스택 내 Hardhat 노드 (D-074)
+
+사용자 결정: «배포 버전도 Hardhat으로 계획 변경» — P7 공개 데모(demo.sas-security.site)의 체인을 Sepolia 대신 스택 내 Hardhat 노드(31337, 인메모리)로 가동. Sepolia는 P6/E03 실증 근거로만 유지.
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| Record-Seal-Ethereum-PoC-PLAN.md | 수정 | §10.1 데모 체인·스택 내 RPC 프록시 항목 추가, Lightsail 줄에 실측 사용량/제공자 미정 비고, §10.2 2단계 기동 자동 배포로 교체, §11 공개 자료에 «재시작 시 상태 초기화» 명시 |
+| docs/TASKS.md | 수정 | P7 작업 목록 갱신 — compose.prod.yaml에 hardhat 서비스 포함, 기동 배포·재시드 스크립트 항목 추가, VPS 제공자 미정 |
+| docs/DECISIONS.md | 수정 | D-074 기록 |
+
+- 근거: 인터랙티브 데모 지갑은 31337 전용(D-048), 테스트넷 자금·외부 RPC 의존 제거, 실측 스택 사용량 약 550MB RAM, compose 구조 그대로 재사용.
+- 트레이드오프: 재시작 시 데모 데이터 소실 — 기동 시 자동 재배포·재시드(멱등)로 대응하고 공개 자료에 한계 명시.
+- 부록(호스팅 조사, 미구매): OVH 캐나다 사이트(사용자 로그인 브라우저)에서 VPS-1(2 vCore/4GB/40GB NVMe, 주간 백업·무제한 트래픽) .54/월 확인 — 그러나 configurator가 «No VPS is available at the moment»(품절). Eco 라인은 .80부터. 제공자 선택은 계속 미정.

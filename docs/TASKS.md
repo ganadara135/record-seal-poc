@@ -96,10 +96,11 @@
 
 **인수 기준**: demo.sas-security.site HTTPS + healthcheck, 재시작/롤백.
 
-- [ ] compose.prod.yaml (비루트, 읽기 전용 fs, healthcheck, restart, secrets)
-- [ ] Lightsail 서버, Nginx, Cloudflare DNS + TLS
+- [ ] compose.prod.yaml (비루트, 읽기 전용 fs, healthcheck, restart, secrets) — hardhat 노드 서비스(31337) 포함, RPC는 동일 origin 프록시·원시 포트 미노출 (D-074)
+- [ ] 체인 기동 시 컨트랙트 자동 배포 + 입금 재시드 (인메모리 재시작 복구, 멱등)
+- [ ] VPS 서버(제공자 미정 — Lightsail 가설 또는 저가 대안), 리버스 프록시, DNS + TLS
 - [ ] GHCR 이미지 빌드, CI/CD 확장
-- [ ] D01/D02 테스트
+- [ ] D01/D02 테스트 (체인 재시작 시 동작 문서화 포함)
 
 ---
 
