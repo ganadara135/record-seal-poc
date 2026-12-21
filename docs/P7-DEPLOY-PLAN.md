@@ -48,7 +48,7 @@ Lightsail 인스턴스 (Sydney, §7)  ← Ubuntu LTS + Docker
  │                    Let's Encrypt TLS 자동 발급·갱신
  └─ Lightsail 방화벽: 22(SSH)·80·443만 개방 — 8545/5432 비노출 (D01)
         ▲
-Cloudflare 무료 DNS: A 레코드 demo → Lightsail 고정 IP (attached static IP $0)
+Gabia DNS (기존 도메인 업체): A 레코드 demo → Lightsail 고정 IP — TLS는 Coolify의 Let's Encrypt로 해결, Cloudflare 불필요
 ```
 
 - RAM 예산: 스택 5서비스 실측 ~550MB + Coolify ~420MB + OS ≈ 1.2GB / 4GB — 여유 3배.
@@ -77,8 +77,8 @@ DB 비밀번호 등 런타임 비밀은 리포가 아닌 **Coolify 환경변수 
 ## 5. 실행 순서
 
 1. Lightsail 4GB 인스턴스 생성 (Sydney) + 고정 IP + 방화벽(22/80/443) + Budget 알람 메일 인증 확인.
-2. Cloudflare DNS A 레코드 `demo` → 고정 IP.
-3. Coolify 설치 (자동 업데이트 off, 대시보드 접근 보호 — Cloudflare Access 등). **이 시점에 D-075로 Coolify 채택 기록.**
+2. Gabia DNS에 A 레코드 `demo` → 고정 IP 등록 (기존 sas-security.site 레코드는 유지). TLS는 Coolify가 Let's Encrypt로 자동 발급 — Cloudflare 불필요.
+3. Coolify 설치 (자동 업데이트 off, 대시보드 접근 보호 — Lightsail 방화벽에서 대시보드 포트 미개방 + SSH 터널 경유, 또는 별도 접근 제한). **이 시점에 D-075로 Coolify 채택 기록.**
 4. `compose.prod.yaml` 작성 — 단일 병합, 이미지 기반, healthcheck 유지, `ports:` 제거, non-root·읽기전용 fs (TASKS P7 항목).
 5. hardhat 서비스 기동 배포·재시드 스크립트 (멱등) 구현 — 자동 배포(Ignition/스크립트) + 시드.
 6. ci.yml에 GHCR 빌드 잡 추가 + 배포 트리거(A안: Coolify 웹훅) 구성.
@@ -98,7 +98,7 @@ DB 비밀번호 등 런타임 비밀은 리포가 아닌 **Coolify 환경변수 
 |---|---|---|---|
 | 1 | **리전** | **② Sydney (ap-southeast-2) 확정** | 계정 리전 제한 그대로 사용 — 고급 기능 활성화 불필요, 즉석 생성 가능. 서울 대비 왕복 ~180ms는 데모 체감에 무해. 가격은 양 리전 동일 $24 |
 | 2 | 배포 트리거 | **A: Coolify 웹훅 확정** | main push → Coolify가 GHCR에서 pull → `up -d`. GitHub에 웹훅 URL 1개 등록, 서버는 빌드 안 함 |
-| 3 | Coolify 채택 | 승인 전제 — 인스턴스 생성 후 설치 시점에 **D-075로 기록** | 대시보드 보호 수단은 Cloudflare Access 권장 (실행 순서 3번) |
+| 3 | Coolify 채택 | 승인 전제 — 인스턴스 생성 후 설치 시점에 **D-075로 기록** | DNS는 Gabia 유지(Cloudflare 미사용) — 대시보드 보호는 방화벽 미개방 + SSH 터널 등 별도 수단 (실행 순서 3번) |
 
 ## 8. 위험과 제한 사항
 
