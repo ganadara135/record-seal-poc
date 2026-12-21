@@ -1,6 +1,6 @@
 // Record Seal Portal — 초경량 해시 라우터 (P5, D-044: react-router 미사용)
 //
-// 라우트: #/ (Dashboard) · #/audit (Audit 목록) · #/requests/:id (상세+Action) · #/demo (데모)
+// 라우트: #/ (Dashboard) · #/audit (Audit 목록) · #/requests/:id (상세+Action) · #/demo (데모) · #/flow (전체 흐름 안내)
 // 해시 라우팅을 쓰는 이유: 정적 서빙에서도 동작하고, 의존성 없이 ~40줄로 끝난다.
 
 import { useEffect, useState } from "react";
@@ -10,6 +10,7 @@ export type Route =
   | { name: "audit"; status?: string }
   | { name: "request"; id: string }
   | { name: "demo" }
+  | { name: "flow" }
   | { name: "notFound"; path: string };
 
 const REQUEST_ID_RE = /^0x[0-9a-fA-F]{64}$/;
@@ -27,6 +28,7 @@ export function parseHash(raw: string): Route {
     return { name: "request", id: segments[1].toLowerCase() };
   }
   if (segments[0] === "demo" && segments.length === 1) return { name: "demo" };
+  if (segments[0] === "flow" && segments.length === 1) return { name: "flow" };
   return { name: "notFound", path };
 }
 

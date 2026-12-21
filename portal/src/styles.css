@@ -286,6 +286,11 @@ code,
   border-color: rgba(255, 93, 93, 0.4);
 }
 
+.pill-warn {
+  color: var(--warn);
+  border-color: rgba(245, 185, 66, 0.4);
+}
+
 /* --- 버튼 ----------------------------------------------------------------- */
 
 button,
@@ -575,6 +580,31 @@ tr.clickable:hover td {
   background: var(--accent-dim);
   border-radius: 999px;
   transition: width 1s linear;
+}
+
+/* --- Flow 페이지 (전체 흐름 안내) ------------------------------------------ */
+
+.code-block {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre;
+  margin: 8px 0 0;
+}
+
+.panel details summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.panel details summary:hover {
+  color: var(--accent);
 }
 
 /* --- 모바일 (단순 media query — D-043) ------------------------------------ */

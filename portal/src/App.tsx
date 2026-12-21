@@ -11,6 +11,7 @@ import Dashboard from "./screens/Dashboard.tsx";
 import Audit from "./screens/Audit.tsx";
 import RequestDetail from "./screens/RequestDetail.tsx";
 import Demo from "./screens/Demo.tsx";
+import Flow from "./screens/Flow.tsx";
 import { WalletProvider, useWallet } from "./walletContext.tsx";
 import { demoAccountOptions, hasInjectedProvider, isDemoEnabled } from "./wallet.ts";
 
@@ -123,6 +124,7 @@ function Shell({ route }: { route: Route }) {
           <NavLink href="#/" label="Dashboard" active={route.name === "dashboard"} />
           <NavLink href="#/audit" label="Audit" active={route.name === "audit"} />
           <NavLink href="#/demo" label="Demo" active={route.name === "demo"} />
+          <NavLink href="#/flow" label="Flow" active={route.name === "flow"} />
         </nav>
         <div className="header-right">
           <NetworkPill />
@@ -175,6 +177,8 @@ function Screen({ route }: { route: Route }) {
       return <RequestDetail id={route.id} />;
     case "demo":
       return <Demo />;
+    case "flow":
+      return <Flow />;
     case "notFound":
       return (
         <div className="panel">
