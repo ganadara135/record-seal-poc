@@ -1230,3 +1230,22 @@ clock보다 +396초 앞선 것**(과거 시간여행 테스트 evm_increaseTime 
 - 검증: portal tsc 0 오류, `vite build` exit 0, **인앱 브라우저** — 전체
   플로우(생성→ACK)에서 카운트다운 **2m 00s → (8s 후) 1m 51s → (6s 후) 1m 45s**
   실시간 감소 확인, 인코딩 스캔 통과. 검증용 테스트 요청 1건 추가(31337 전용).
+
+## 2026-12-22 — 데모 step 4→5 영구 정지 수정: evm_mine 진행 (D-071)
+
+사용자 보고: «스텝 4에서 5로 넘어가지 않음 — 사용자가 취해야 할 것이 따로 있나?».
+사용자가 할 일은 없는 버그: canExecute의 block.timestamp 조건은 마지막 블록으로
+평가되는데, 유휴 체인(온디맨드 채굴 D-052)에서 검토시간 120초 동안 새 블록이
+없어 마지막 ACK 블록 시점에서 체인 시각이 얼어 ReviewPending에서 영구히 못
+나왔음 (D-052/D-068 «유휴 체인» 계열 3번째 발현).
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| `portal/src/actions.ts` | 수정 | `mineLocalBlock()` 신규 — 31337 게이트 후 JSON-RPC `evm_mine` 직접 POST (viem 타입 테이블에 없음) |
+| `portal/src/screens/Demo.tsx` | 수정 | 카운트다운 0 도달 + phase=review면 mineLocalBlock 호출·refresh, 5초 간격 재시도(`mineRetryRef`) |
+
+- Sepolia·운영 무관: 블록이 자동 채굴되며 getChainId() 게이트로 31337에서만 발화.
+- 검증: portal tsc 0 오류, `vite build` exit 0, **인앱 브라우저 전체
+  라이프사이클** — 생성(#197)→ACK(#198)→카운트다운 2m 00s→**125초 후
+  «Step 5 of 6» 자동 전이**→Execute→**«Step 6 of 6 — Executed — done»**(스크린샷),
+  인코딩 스캔 통과. 검증용 테스트 요청 1건 추가(31337 전용).
