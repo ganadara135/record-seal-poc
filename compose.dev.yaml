@@ -37,7 +37,13 @@ services:
       # 컨테이너 네트워크 기준 postgres 접속 — 로컬 PoC 전용 고정 값 (.env.example «P4»)
       DATABASE_URL: postgres://record_seal:record_seal@postgres:5432/record_seal
       RS_POLL_INTERVAL_MS: "1000"
-      RS_CONFIRMATIONS: "1"
+      # 로컬 dev 스택은 head 블록부터 즉시 인덱싱(확정 수 0). 이유: Hardhat node는 tx가
+      # 있을 때만 채굴하므로 확정 상한(head−confirmations)이면 마지막 블록이 영구히
+      # «미확정»으로 보류된다 — 인터랙티브 데모에서는 확인용 블록을 채굴할 주체가 없어
+      # 마지막 요청이 step 2(인덱싱 대기)에서 무한 정지한다 (E2E의 mineEachTick은 D-052로
+      # 테스트 경로만 커버했던 한계). 재구성 안전망(detectReorg/handleReorg)은 그대로이며,
+      # Sepolia·운영은 기본값 1 이상 유지 — .env.example «P4» RS_CONFIRMATIONS 참조.
+      RS_CONFIRMATIONS: "0"
     depends_on:
       postgres:
         condition: service_healthy
