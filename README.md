@@ -242,3 +242,7 @@ P6~P7에서 `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 
 - Hardhat 테스트 계정 키는 공개된 기본값이다. 로컬/테스트 전용으로만 사용한다.
 - Portal 데모 지갑 모드(`VITE_DEMO_MNEMONIC`)는 chainId 31337일 때만 활성화된다 — 기본값은 Hardhat 공개 테스트 mnemonic이고, build 산출물(dist)에 인라인되는 것은 로컬 전용이다. 실제 개인키는 env 주입으로도 Git에 커밋하지 않는다 (D-048).
 - PoC는 요청용 키의 단독 침해를 가정하며, 모든 암호분석 위협을 해결한 완성 보안 제품이 아니다.
+
+## 라이선스
+
+[MIT](./LICENSE) © 2026 kcod
