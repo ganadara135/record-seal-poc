@@ -1213,3 +1213,20 @@ clock보다 +396초 앞선 것**(과거 시간여행 테스트 evm_increaseTime 
   신규 세션 전체 플로우(생성→ACK)에서 카운트다운이 **2m 00s부터 시작**(34px
   크게 표시 — 스크린샷), 스큐 보정 전 대비 10m19s→2m00s, 인코딩 스캔 통과.
   검증용 테스트 요청 2건이 로컬 데모 체인(31337)에 추가됨(시뮬레이션 전용).
+
+## 2026-12-22 — 카운트다운 정지 후속 수정: 스큐 재측정 조건 (D-070)
+
+사용자 보고: «Execute unlocks in 남은 시간이 움직이지 않음» — D-069 파생 버그.
+유휴 체인(검토시간 동안 미채굴)에서 마지막 블록 타임스탬프가 고정되는데 매 폴링
+`skew = blockTs − nowUnix()`로 재측정하면 wall 경과분이 스큐에 흡수되어
+카운트다운이 `ackAt + delay − blockTs` 상수로 얼어붙음.
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| `portal/src/screens/Demo.tsx` | 수정 | `lastBlockTsRef` 추가 — 블록 타임스탬프가 **바뀔 때만** 스큐 재측정 |
+| `portal/src/screens/RequestDetail.tsx` | 수정 | 동일 조건 (load()의 getBlock 결과 비교) |
+| `portal/src/screens/Audit.tsx` | 수정 | 동일 조건 (30초 측정Effect) |
+
+- 검증: portal tsc 0 오류, `vite build` exit 0, **인앱 브라우저** — 전체
+  플로우(생성→ACK)에서 카운트다운 **2m 00s → (8s 후) 1m 51s → (6s 후) 1m 45s**
+  실시간 감소 확인, 인코딩 스캔 통과. 검증용 테스트 요청 1건 추가(31337 전용).
