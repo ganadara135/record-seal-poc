@@ -1089,3 +1089,22 @@ docker compose -f compose.yaml -f compose.dev.yaml run --rm --env-from-file .env
 배지는 «테스트 ETH 전용» 표시임을 반영했다. 로컬 정책 120/3600초, 역할 계정
 (auditor=account[1], requester=account[2])은 로컬 ignition 모듈 기준으로 기재.
 인코딩 스캔: 두 파일 BOM·CRLF·U+FFFD·외국 문자 0건 통과.
+
+## 2026-12-21 — Portal Flow 페이지 추가 (#/flow) — 사이트 내 전체 흐름 열람
+
+사용자 요청(«대시보드 사이트의 적합한 페이지에 mermaid 전체 흐름 넣기»)으로 portal에
+Flow 화면을 추가했다. 렌더링 방식은 D-064(mermaid 런타임 미사용 — lockfile 변경 시
+이미지 재빌드 → 로컬 in-memory 체인·데모 요청 13건 소실 위험).
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| `portal/src/screens/Flow.tsx` | 신규 | 전체 흐름 안내 화면 — 인트로, 역할 표(요청/감사 키 분리), 6스텝 흐름 스테퍼(5a 실행·5b 거부 분기, actor·function·event pill), 5개 권리 매핑 표(Sepolia E03 근거 언급), «요청 키 도용 시» 절, mermaid sequenceDiagram 원본(접이식 복사), Try it CTA(→ #/demo·#/audit) |
+| `portal/src/router.ts` | 수정 | `#/flow` 라우트 추가 |
+| `portal/src/App.tsx` | 수정 | «Flow» 내비 항목 + Screen case |
+| `portal/src/styles.css` | 수정 | `.pill-warn`, `.code-block`, details/summary 스타일 |
+| `docs/LOCAL-TESTING.md` | 수정 | §3-1 화면 표에 Flow 행 추가 |
+
+- 검증: portal tsc 0 오류, `vite build` exit 0, **HMR 라이브 반영 확인**(vite dev가
+  Flow.tsx 200 서빙·포트 로그 오류 없음 — 소스 bind mount라 재빌드·체인 복구 불필요),
+  인코딩 스캔 4파일 통과(BOM·CRLF·U+FFFD·외국 문자 0). UI 텍스트는 영문(D-043 계승).
+- 로컬 스택 5개 서비스·체인·DB 상태 무수정.
