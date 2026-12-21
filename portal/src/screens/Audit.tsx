@@ -9,6 +9,7 @@ import { describeError } from "../actions.ts";
 import { usePolling } from "../hooks.ts";
 import { formatCountdown, formatUnix, nowUnix, shortenAddress, shortenHash, statusClass, weiToEth } from "../format.ts";
 import { navigate } from "../router.ts";
+import { useWallet } from "../walletContext.tsx";
 
 const POLL_MS = 30_000;
 const FILTERS = [
@@ -20,9 +21,30 @@ const FILTERS = [
 ] as const;
 
 export default function Audit({ initialStatus }: { initialStatus?: string }) {
+  const wallet = useWallet();
   const [status, setStatus] = useState<string | undefined>(initialStatus);
   const [data, setData] = useState<ListResponse<ProjectionRequest> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 체인 시계 스큐(초) — expiresAt 카운트다운은 체인 시각 기준 (Demo.tsx 동일 근거)
+  const [chainSkew, setChainSkew] = useState(0);
+
+  useEffect(() => {
+    let stopped = false;
+    const measure = async (): Promise<void> => {
+      try {
+        const block = await wallet.publicClient.getBlock();
+        if (!stopped) setChainSkew(Number(block.timestamp) - nowUnix());
+      } catch {
+        /* 스큐 조회 실패는 이전 값 유지 */
+      }
+    };
+    void measure();
+    const id = setInterval(() => void measure(), POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(id);
+    };
+  }, [wallet.publicClient]);
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -89,7 +111,7 @@ export default function Audit({ initialStatus }: { initialStatus?: string }) {
               </thead>
               <tbody>
                 {data.items.map((r) => (
-                  <RequestRow key={r.requestId} request={r} />
+                  <RequestRow key={r.requestId} request={r} skew={chainSkew} />
                 ))}
               </tbody>
             </table>
@@ -100,8 +122,8 @@ export default function Audit({ initialStatus }: { initialStatus?: string }) {
   );
 }
 
-function RequestRow({ request }: { request: ProjectionRequest }) {
-  const remaining = Number(request.expiresAt) - nowUnix();
+function RequestRow({ request, skew }: { request: ProjectionRequest; skew: number }) {
+  const remaining = Number(request.expiresAt) - (nowUnix() + skew);
   const expired = remaining <= 0 && request.status !== "executed";
   return (
     <tr

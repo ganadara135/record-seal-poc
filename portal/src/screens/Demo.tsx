@@ -53,6 +53,10 @@ export default function Demo() {
   const [onchain, setOnchain] = useState<{ status: number; canExec: boolean; reason: number; ackAt: bigint } | null>(null);
   const [policy, setPolicy] = useState<{ reviewDelay: bigint; maxValidity: bigint } | null>(null);
   const [vaultBalance, setVaultBalance] = useState<bigint | null>(null);
+  // 체인 시계 스큐(초) = 최근 블록 타임스탬프 − wall clock. EVM 시계는 evm_increaseTime
+  // (시간여행 테스트)으로 wall clock보다 앞당겨질 수 있어, 체인 타임스탬프(ackAt 등)와
+  // wall clock 기준 카운트다운은 과대 표시된다 — 카운트다운은 체인 시각 기준으로 계산한다.
+  const [chainSkew, setChainSkew] = useState(0);
 
   const [createTx, setCreateTx] = useState<TxResult | null>(null);
   const [ackTx, setAckTx] = useState<TxResult | null>(null);
@@ -110,6 +114,12 @@ export default function Demo() {
       setVaultBalance(await wallet.publicClient.getBalance({ address: VAULT_ADDRESS }));
     } catch {
       /* 잔고 조회 실패는 표시만 생략 */
+    }
+    try {
+      const block = await wallet.publicClient.getBlock();
+      setChainSkew(Number(block.timestamp) - nowUnix());
+    } catch {
+      /* 스큐 조회 실패는 이전 값 유지 */
     }
   }, [requestId, wallet.publicClient]);
 
@@ -257,10 +267,10 @@ export default function Demo() {
     }
   }
 
-  // 검토시간 카운트다운
+  // 검토시간 카운트다운 — 체인 시각 기준 (nowUnix + 스큐): 온체인 해제 시점과 표시가 일치
   let reviewRemaining: number | null = null;
   if (onchain !== null && onchain.status === 1 && onchain.ackAt > 0n && policy !== null) {
-    reviewRemaining = Number(onchain.ackAt) + Number(policy.reviewDelay) - nowUnix();
+    reviewRemaining = Number(onchain.ackAt) + Number(policy.reviewDelay) - (nowUnix() + chainSkew);
   }
 
   const recipientLabel = DEMO_ROLES.find((r) => r.index === 3)?.label ?? "Recipient";
@@ -479,7 +489,11 @@ export default function Demo() {
                             }}
                           />
                         </div>
-                        <p className="mono">execute unlocks in {formatCountdown(reviewRemaining)}</p>
+                        {/* 시간값을 크게 — 검토시간 잔여를 한눈에 확인 (사용자 요청) */}
+                        <p className="countdown-caption">Execute unlocks in</p>
+                        <div className="countdown-time mono" role="timer" aria-live="polite">
+                          {formatCountdown(reviewRemaining)}
+                        </div>
                       </>
                     ) : (
                       <p className="mono">review window elapsed — request is executable.</p>

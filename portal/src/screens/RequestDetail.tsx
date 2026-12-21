@@ -45,6 +45,8 @@ export default function RequestDetail({ id }: { id: string }) {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [onchain, setOnchain] = useState<OnchainView | null>(null);
   const [onchainError, setOnchainError] = useState<string | null>(null);
+  // 체인 시계 스큐(초) — 카운트다운은 체인 시각 기준 (Demo.tsx 동일 근거)
+  const [chainSkew, setChainSkew] = useState(0);
 
   const [pendingAction, setPendingAction] = useState<ActionKind | null>(null);
   const [txResult, setTxResult] = useState<(TxResult & { kind: ActionKind }) | null>(null);
@@ -59,7 +61,7 @@ export default function RequestDetail({ id }: { id: string }) {
       setDetailError(describeError(err));
     }
     try {
-      const [getRequest, canExecute, verified, auditor, reviewDelay] = await Promise.all([
+      const [getRequest, canExecute, verified, auditor, reviewDelay, latestBlock] = await Promise.all([
         wallet.publicClient.readContract({
           address: REGISTRY_ADDRESS,
           abi: registryAbi,
@@ -88,7 +90,9 @@ export default function RequestDetail({ id }: { id: string }) {
           abi: registryAbi,
           functionName: "reviewDelay",
         }),
+        wallet.publicClient.getBlock(),
       ]);
+      setChainSkew(Number(latestBlock.timestamp) - nowUnix());
       const rec = getRequest as { ackAt: bigint; expiresAt: bigint; status: number };
       const [canExec, reason] = canExecute as [boolean, number];
       setOnchain({
@@ -149,14 +153,14 @@ export default function RequestDetail({ id }: { id: string }) {
   const mismatch =
     request !== undefined && onchainStatusName !== null && onchainStatusName.toLowerCase() !== request.status;
 
-  // 검토시간 카운트다운 (ACK 후 reviewDelay초가 지나야 실행 가능)
+  // 검토시간 카운트다운 (ACK 후 reviewDelay초가 지나야 실행 가능) — 체인 시각 기준
   let reviewRemaining: number | null = null;
   let reviewTotal = 0;
   if (onchain !== null && onchain.status === 1 && onchain.ackAt > 0n) {
     reviewTotal = Number(onchain.reviewDelay);
-    reviewRemaining = Number(onchain.ackAt) + reviewTotal - nowUnix();
+    reviewRemaining = Number(onchain.ackAt) + reviewTotal - (nowUnix() + chainSkew);
   }
-  const expiryRemaining = onchain === null ? null : Number(onchain.expiresAt) - nowUnix();
+  const expiryRemaining = onchain === null ? null : Number(onchain.expiresAt) - (nowUnix() + chainSkew);
 
   return (
     <div>
@@ -259,7 +263,7 @@ export default function RequestDetail({ id }: { id: string }) {
               Not executable yet: {REASON_NAMES[onchain.reason] ?? onchain.reason}
               {reviewRemaining !== null && reviewRemaining > 0 && (
                 <>
-                  {" "}— review window ends in <strong>{formatCountdown(reviewRemaining)}</strong>
+                  {" "}— review window ends in <strong className="countdown-time-inline">{formatCountdown(reviewRemaining)}</strong>
                   {reviewTotal > 0 && (
                     <div className="progress">
                       <div

@@ -619,6 +619,27 @@ tr.clickable:hover td {
   color: var(--accent);
 }
 
+/* 검토시간 카운트다운 — 시간값 크게 표시 (사용자 요청) */
+.countdown-caption {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.countdown-time {
+  margin: 2px 0 0;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.5px;
+  color: var(--accent);
+}
+
+.countdown-time-inline {
+  font-size: 20px;
+  color: var(--accent);
+}
+
 /* --- 모바일 (단순 media query — D-043) ------------------------------------ */
 
 @media (max-width: 860px) {
