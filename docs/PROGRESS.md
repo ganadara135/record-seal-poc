@@ -1249,3 +1249,22 @@ clock보다 +396초 앞선 것**(과거 시간여행 테스트 evm_increaseTime 
   라이프사이클** — 생성(#197)→ACK(#198)→카운트다운 2m 00s→**125초 후
   «Step 5 of 6» 자동 전이**→Execute→**«Step 6 of 6 — Executed — done»**(스크린샷),
   인코딩 스캔 통과. 검증용 테스트 요청 1건 추가(31337 전용).
+
+## 2026-12-22 — 데모 페이지 veto 내장 (D-072)
+
+사용자 요청: «veto를 데모 페이지 상에서 적용할 수 있을까?». 기존에는 «Audit
+상세로 가라»는 우회 안내뿐이었다. 컨트랙트 확인 결과 veto는 Pending·
+Acknowledged 모두 허용(실행 전까지)이라 두 시점 모두에 버튼을 배치했다.
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| `portal/src/screens/Demo.tsx` | 수정 | 3단계 «Veto (Auditor key)» + 4단계 «Veto now (Auditor key)» 버튼, `veto()` 핸들러·`vetoTx` 상태, 거부 배너에 tx·블록 표시, 제목·안내문 갱신 |
+| `portal/src/screens/RequestDetail.tsx` | 수정 | `vetoEnabled`을 컨트랙트와 정합 — Pending뿐 아니라 Acknowledged(검토시간 중)도 허용 |
+
+- 게이트는 기존과 동일(auditor 계정, busy 중 비활성), 거부 후 기존 vetoed 배너
+  · 진행 바 특수 색 재사용. execute 단계 버튼 없음(5단계에서 곧 실행 — 이 경로는
+  Audit 상세로 시연 가능, D-072 비고 참조).
+- 검증: portal tsc 0 오류, `vite build` exit 0, **인앱 브라우저** — 생성→
+  Auditor 전환(3단계 «Acknowledge»·«Veto» 공존)→ACK→4단계 «Veto now» 클릭→
+  «Vetoed — permanently blocked» + 배너 «tx 0x4dee8bbf…11d530af · block #207»
+  (스크린샷), 인코딩 스캔 통과. 검증용 테스트 요청 1건 추가(31337 전용).
