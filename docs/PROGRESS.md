@@ -1190,3 +1190,26 @@ sequenceDiagram을 실렌더링하도록 수정했다(D-064의 네이티브 렌�
   자동 전진 + Acknowledge 버튼 표시 · 수정 후 console 오류 0건(이전 404 70건은 모두 수정 이전 시각) ·
   클린 신규 세션: 요청 생성 → **6초 내 step 3**(진행 바 50%, 스텝 1–2 ✓ — 스크린샷) ·
   monitor 테스트 23/23 통과(unit 19 + 통합 M01–M03, `record_seal_test` + `RS_RPC_URL=http://hardhat:8545` 환경) · 인코딩 스캔 통과.
+
+## 2026-12-22 — Demo 카운트다운 크게 표시 + 체인 시각 기준 보정 (D-069)
+
+사용자 보고: «'execute unlocks in 9m 31s' — 시간값을 크게 표시, 10분이 아니라
+3분으로». 조사: 온체인 reviewDelay는 immutable **120초**(10분 검토시간 없음).
+검증 중 ACK 후 카운트다운이 **10m 19s 표시 재현** — 원인은 **EVM 시계가 wall
+clock보다 +396초 앞선 것**(과거 시간여행 테스트 evm_increaseTime 잔영, 26시간
+가동 체인): 카운트다운이 체인 ackAt − 브라우저 wall clock으로 계산되어 스큐만큼
+과대 표시되던 것. 실제 온체인 해제는 ACK 후 wall 약 2분.
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| `portal/src/screens/Demo.tsx` | 수정 | ① 4단계 카운트다운 크게 — «Execute unlocks in» 캡션 + 34px 시간값 ② `chainSkew` 상태 + refresh에서 `getBlock()` 측정 ③ reviewRemaining을 체인 시각 기준으로 |
+| `portal/src/screens/RequestDetail.tsx` | 수정 | 배너 시간값 강조(20px) + load()에 `getBlock()` 추가, reviewRemaining·expiryRemaining 체인 시각 기준 |
+| `portal/src/screens/Audit.tsx` | 수정 | 목록 «left» 잔여 — 30초 주기 스큐 측정, `RequestRow`에 skew prop |
+| `portal/src/styles.css` | 수정 | `.countdown-caption`·`.countdown-time`(34px)·`.countdown-time-inline`(20px) |
+
+- reviewDelay 자체를 3분으로: **변경 안 함** — immutable이라 재배포(체인 초기화)
+  필요하고, 120초가 이미 요청한 3분보다 짧음(D-069).
+- 검증: portal tsc 0 오류, `vite build` exit 0, HMR 반영, **인앱 브라우저** —
+  신규 세션 전체 플로우(생성→ACK)에서 카운트다운이 **2m 00s부터 시작**(34px
+  크게 표시 — 스크린샷), 스큐 보정 전 대비 10m19s→2m00s, 인코딩 스캔 통과.
+  검증용 테스트 요청 2건이 로컬 데모 체인(31337)에 추가됨(시뮬레이션 전용).
