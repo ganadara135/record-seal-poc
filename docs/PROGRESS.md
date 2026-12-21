@@ -1108,3 +1108,24 @@ Flow 화면을 추가했다. 렌더링 방식은 D-064(mermaid 런타임 미사�
   Flow.tsx 200 서빙·포트 로그 오류 없음 — 소스 bind mount라 재빌드·체인 복구 불필요),
   인코딩 스캔 4파일 통과(BOM·CRLF·U+FFFD·외국 문자 0). UI 텍스트는 영문(D-043 계승).
 - 로컬 스택 5개 서비스·체인·DB 상태 무수정.
+
+## 2026-12-21 — Flow 페이지 mermaid 실렌더링 (D-065) — CDN 버전 고정 동적 로드
+
+사용자 확인 질문(«전체 흐름 도형이 mermaid로 된 게 아니냐»)에 대해 방식을 물어봤고
+사용자가 **CDN 로드**를 선택함에 따라, `#/flow` «Full flow» 패널에 mermaid
+sequenceDiagram을 실렌더링하도록 수정했다(D-064의 네이티브 렌더링 방식 대체, 스테퍼는
+폴백·상세로 유지).
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| `portal/src/screens/Flow.tsx` | 수정 | `MermaidDiagram` 컴포넌트 추가 — jsdelivr **mermaid@11.17.2** ESM을 `import(/* @vite-ignore */ url)`로 동적 로드, `theme: "base"`+themeVariables로 포털 팔레트 매칭, 실패 시 영문 폴백 문구. «Full flow» 패널 상단에 삽입 |
+| `portal/src/styles.css` | 수정 | `.mermaid-diagram` (overflow-x, svg max-width 100% 중앙 정렬) |
+| `docs/LOCAL-TESTING.md` | 수정 | Flow 행 설명에 «mermaid 실렌더링» 명시 |
+| `docs/DECISIONS.md` | 수정 | D-065 추가 (D-064 렌더링 방식 수정 기록 포함) |
+
+- 검증: portal tsc 0 오류, `vite build` exit 0(번들 589→591KB — mermaid 미포함,
+  동적 import가 번들링되지 않음 확인), vite dev HMR 반영 + 서빙 모듈에 CDN URL 존재,
+  **인앱 브라우저 실렌더링 확인**(스크린샷 — 시퀀스 다이어그램 다크 테마 정상,
+  console 오류 0건), CDN URL 200 실측, 인코딩 스캔 통과.
+- 비용·제한(D-065 기재): 페이지 열람 시 인터넷 필요 — 오프라인·CDN 차단 시 폴백
+  문구 + 네이티브 스테퍼가 동일 흐름 대체. 로컬 스택·체인·DB 13건 무수정.

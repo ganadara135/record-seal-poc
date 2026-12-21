@@ -395,3 +395,8 @@
 - **결정**: portal에 «Flow» 내비 항목과 `#/flow` 화면을 추가한다. 전체 흐름(요청 → 인덱싱 → ACK → 검토시간 → 실행/거부)은 mermaid 런타임 의존성 없이 기존 스타일 컨벤션(stepper·table·pill) 기반 네이티브 컴포넌트로 렌더링하고, mermaid `sequenceDiagram` 원본은 페이지 하단 접이식(`<details>`)으로 제공해 외부 렌더러(mermaid.live 등)에 복사·붙여넣기로 쓸 수 있게 한다. styles.css에는 `.pill-warn`·`.code-block`·details/summary 스타일만 추가한다.
 - **이유**: 사용자 요청은 «대시보드 사이트의 적합한 페이지에 mermaid 전체 흐름 넣기»였다. mermaid npm 패키지(~2.5MB)를 추가하면 package-lock.json 변경 → 이미지 재빌드(D-001) → hardhat 컨테이너 재생성 → **in-memory 체인·데모 요청 소실**(P5 인시던트 패턴)이 따른다. 목적은 «사이트 안에서 흐름 보기»이지 «사이트에서 다이어그램을 편집·렌더링»이 아니므로, 제로 의존·즉시 HMR 반영인 네이티브 렌더링이 목적을 충족한다. 사이트 내 실제 mermaid 렌더링이 필요해지면 재빌드+체인 복구 일정을 계획한 뒤 의존성 추가를 재검토한다.
 
+## D-065 — Flow 페이지 mermaid 실렌더링: jsdelivr CDN 버전 고정 동적 로드 (D-064 렌더링 방식 수정)
+
+- **결정**: `#/flow` «Full flow» 패널 상단에 mermaid `sequenceDiagram`을 **실제 렌더링**한다. mermaid **11.17.2**(2026-12-21 jsdelivr 실측 최신 11.x)를 `import(/* @vite-ignore */ "https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.esm.min.mjs")`로 브라우저가 동적 로드하고, `theme: "base"` + themeVariables로 포털 블랙 팔레트(--panel·--accent·--border)에 맞춘다. `@vite-ignore`+URL 변수로 Vite 번들 해석을 피한다(lockfile·빌드 산출물 불변). CDN 실패 시 영문 폴백 문구 + 아래 네이티브 스테퍼가 동일 정보를 대체 표기한다. 이 결정으로 D-064의 «네이티브 렌더링만» 부분은 수정되며, 스테퍼·역할 표·권리 표·원본 접이식은 그대로 유지한다.
+- **이유**: 사용자 확인 질문(«도형이 mermaid로 된 게 아니냐») 후 사용자가 **CDN 로드** 방식을 선택했다. npm 정석 설치는 lockfile 변경 → 이미지 재빌드 → 로컬 in-memory 체인·데모 요청 13건 소실을 초래하므로(D-064) 기각, mermaid.min.js(~2.8MB) 커밋은 공개 저장소 용량 부담으로 기각. 대안 비용: 페이지 열람 시 인터넷 연결 필요(오프라인·CDN 차단 시 폴백 표시 — 스테퍼가 대체), 서드파티 CDN 신뢰(버전 고정 + MIT 라이선스 패키지, 코드 실행 표면은 다이어그램 1건 렌더링으로 한정). 검증: tsc 0 오류, vite build exit 0(번들 +1.7KB — mermaid 미포함 확인), 인앱 브라우저 실렌더링 스크린샷 + console 오류 0건.
+
