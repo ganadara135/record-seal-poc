@@ -52,6 +52,9 @@ export default function Demo() {
   const [indexed, setIndexed] = useState(false);
   const [onchain, setOnchain] = useState<{ status: number; canExec: boolean; reason: number; ackAt: bigint } | null>(null);
   const [policy, setPolicy] = useState<{ reviewDelay: bigint; maxValidity: bigint } | null>(null);
+  // 온체인 Vault.requester() — 요청 생성은 이 계정만 가능 (다른 키로 생성하면
+  // NotRequester 리버트, D-073). null = 아직 조회 전/실패 → 게이트 보류.
+  const [vaultRequester, setVaultRequester] = useState<string | null>(null);
   const [vaultBalance, setVaultBalance] = useState<bigint | null>(null);
   // 체인 시계 스큐(초) = 최근 블록 타임스탬프 − wall clock. EVM 시계는 evm_increaseTime
   // (시간여행 테스트)으로 wall clock보다 앞당겨질 수 있어, 체인 타임스탬프(ackAt 등)와
@@ -74,17 +77,26 @@ export default function Demo() {
   const demoMode = wallet.mode === "demo";
   const signingAccount = wallet.account;
   const signingClient = wallet.walletClient;
+  // 요청 생성 게이트 (D-073): 컨트랙트는 Vault.requester()만 requestTransfer 허용 —
+  // 다른 역할(예: veto 시연 후 남아 있는 Auditor)로 생성하면 NotRequester 리버트.
+  // 조회 전(vaultRequester null)에는 게이트를 보류한다.
+  const isRequesterAccount =
+    signingAccount !== null && (vaultRequester === null || signingAccount.toLowerCase() === vaultRequester.toLowerCase());
 
   // 정책 파라미터 1회 조회 (검토시간 카운트다운·유효기간 범위 표시)
   useEffect(() => {
     let stopped = false;
     const load = async (): Promise<void> => {
       try {
-        const [reviewDelay, maxValidity] = await Promise.all([
+        const [reviewDelay, maxValidity, requester] = await Promise.all([
           wallet.publicClient.readContract({ address: REGISTRY_ADDRESS, abi: registryAbi, functionName: "reviewDelay" }),
           wallet.publicClient.readContract({ address: REGISTRY_ADDRESS, abi: registryAbi, functionName: "maxValidity" }),
+          wallet.publicClient.readContract({ address: VAULT_ADDRESS, abi: vaultAbi, functionName: "requester" }),
         ]);
-        if (!stopped) setPolicy({ reviewDelay: reviewDelay as bigint, maxValidity: maxValidity as bigint });
+        if (!stopped) {
+          setPolicy({ reviewDelay: reviewDelay as bigint, maxValidity: maxValidity as bigint });
+          setVaultRequester(requester as string);
+        }
       } catch {
         /* 정책 조회 실패는 카운트다운만 사라짐 */
       }
@@ -453,7 +465,12 @@ export default function Demo() {
                       Recipient ({recipientLabel})
                       <input value={recipient} onChange={(e) => setRecipient(e.target.value)} className="mono" />
                     </label>
-                    <button className="btn-primary" disabled={busy || signingAccount === null} onClick={() => void createRequest()}>
+                    <button
+                      className="btn-primary"
+                      disabled={busy || signingAccount === null || !isRequesterAccount}
+                      onClick={() => void createRequest()}
+                      title={isRequesterAccount ? undefined : "Only the Vault requester account can create requests"}
+                    >
                       {busy ? "Submitting…" : "Create request"}
                     </button>
                     {vaultBalance !== null && ethToWei(amountEth) !== null && vaultBalance < (ethToWei(amountEth) ?? 0n) && (
@@ -462,6 +479,20 @@ export default function Demo() {
                       </button>
                     )}
                   </div>
+                )}
+                {phase === "create" && signingAccount !== null && !isRequesterAccount && (
+                  <p className="muted small">
+                    Only the Vault requester can create requests — on-chain{" "}
+                    <span className="mono">Vault.requester()</span> is{" "}
+                    <span className="mono">{shortenAddress(vaultRequester ?? "", 10, 8)}</span>.{" "}
+                    {demoMode ? (
+                      <>
+                        Switch «Act as» to <strong>Requester</strong> above.
+                      </>
+                    ) : (
+                      "Switch to that account in your wallet."
+                    )}
+                  </p>
                 )}
                 {policy !== null && phase === "create" && (
                   <p className="muted small">
