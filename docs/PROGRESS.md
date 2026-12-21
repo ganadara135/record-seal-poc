@@ -1166,3 +1166,27 @@ sequenceDiagram을 실렌더링하도록 수정했다(D-064의 네이티브 렌�
   (진행 바 width 16.7% + «Step 1 of 6 — Requester creates a transfer request»
   라벨, 통합 패널 단일화, 기존 안내 details 소멸, console 오류 0건 — 스크린샷),
   인코딩 스캔 통과. 로컬 스택·체인·DB 무수정.
+
+## 2026-12-21 — Demo «스텝 2 정지» 근본 원인 수정: 로컬 스택 confirmations 0 (D-068)
+
+사용자 보고: «스텝 2에서 스텝 3으로 넘어가는 과정이 명확하지 않음 — 대기시간 이후에도 변화 없음».
+인앱 브라우저 재현: 페이지가 `/api/v1/requests/<id>`를 3초 poll → **404 지속**(요청 block 170),
+동시에 Monitor는 매초 «블록 160~169 스캔»만 로그 — 체인 head는 170.
+
+근본 원인(버그가 아닌 설계 상호작용):
+- Monitor 스캔 상한 = `head − confirmations`(기본 1, D-027) — 미확정 블록 미인덱싱.
+- Hardhat node는 tx가 있을 때만 채굴(D-052) → 마지막 요청 블록 이후 head 불변 →
+  그 블록이 영구 «미확정» → **마지막 요청은 절대 인덱싱되지 않음**. 이전 요청들은
+  «다음 요청이 도착한 뒤에야» 인덱싱되던 것 — D-066 «버튼이 안 보임»의 부분적 원인도 이것.
+- E2E는 mineEachTick(evm_mine)으로 우회(D-052)하나 인터랙티브 데모에는 채굴 주체가 없음.
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| `compose.dev.yaml` | 수정 | monitor `RS_CONFIRMATIONS` "1"→"0" + 이유 주석 (로컬 dev 전용; 기본값 1 유지 — Sepolia·운영 불변) |
+
+- 조치: `up -d monitor`로 monitor 컨테이너만 재생성(체인 in-memory·DB pgdata 무수정).
+  재시작 직후 스캔 상한 170 도달 → block 170 이벤트 즉시 인덱싱(outbox delivered=1).
+- 검증: block 170 요청 API 404→200 · 정지 데모 탭이 «Step 3 of 6 — Auditor acknowledges»로
+  자동 전진 + Acknowledge 버튼 표시 · 수정 후 console 오류 0건(이전 404 70건은 모두 수정 이전 시각) ·
+  클린 신규 세션: 요청 생성 → **6초 내 step 3**(진행 바 50%, 스텝 1–2 ✓ — 스크린샷) ·
+  monitor 테스트 23/23 통과(unit 19 + 통합 M01–M03, `record_seal_test` + `RS_RPC_URL=http://hardhat:8545` 환경) · 인코딩 스캔 통과.
