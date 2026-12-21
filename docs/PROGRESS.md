@@ -1129,3 +1129,24 @@ sequenceDiagram을 실렌더링하도록 수정했다(D-064의 네이티브 렌�
   console 오류 0건), CDN URL 200 실측, 인코딩 스캔 통과.
 - 비용·제한(D-065 기재): 페이지 열람 시 인터넷 필요 — 오프라인·CDN 차단 시 폴백
   문구 + 네이티브 스테퍼가 동일 흐름 대체. 로컬 스택·체인·DB 13건 무수정.
+
+## 2026-12-21 — Demo 페이지 Guided Lifecycle 패널 + Acknowledge «버튼 공백» 안내 (D-066)
+
+사용자 보고: «1번 요청 생성 이후 3단계에서 «Acknowledge (Auditor key)» 버튼이 안 보임».
+진단: 버그 아님 — (a) 버튼은 Monitor 인덱싱 완료(phase "ack") 시점에 렌더링되는데
+대기 구간(<5초, 3초 폴링)에 안내가 없어 «사라진» 것처럼 보임, (b) Demo 세션 상태는
+메모리뿐이라 새로고침 시 requestId 초기화 → phase «create» 복귀. 확인 데이터:
+사용자 요청 2건(block 164·165)은 API에 인덱싱 완료 상태 — Monitor 정상.
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| `portal/src/screens/Demo.tsx` | 수정 | ① «Guided lifecycle» 접이식 안내 패널(10항목: 접속·역할 전환·6스텝·veto 경로·세션 주의사항) ② 3단계 안내 문구 2종 — indexing 대기 중 «버튼은 인덱싱 완료 후 표시», 세션 없을 때 «1단계에서 요청 생성, 새로고침은 세션 초기화» |
+| `portal/src/styles.css` | 수정 | `.guide-list` 스타일 |
+| `docs/LOCAL-TESTING.md` | 수정 | §7 트러블슈팅에 «Acknowledge 버튼이 안 보임» 행 추가 |
+| `docs/DECISIONS.md` | 수정 | D-066 추가 (진단 근거 + 안내 문구만 추가한 설계 판단) |
+
+- 검증: portal tsc 0 오류, `vite build` exit 0, HMR 반영, **인앱 브라우저 확인**
+  (패널 10항목 렌더 + 데모 지갑 접속 + 3단계 «No request in this page session
+  yet…» 안내 표시 + console 오류 0건 — 스크린샷), 인코딩 스캔 통과.
+- 로직(버튼 렌더링 조건)은 무수정 — D-066 판단: 스텝 순서 유지 + 안내 문구로 해소.
+  로컬 스택·체인·DB 무수정.

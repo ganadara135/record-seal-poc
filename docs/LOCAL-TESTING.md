@@ -239,6 +239,7 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d
 | Portal 목록이 비어 있음 | monitor 미기동(수집 안 됨) 또는 체인 미배포(§4 선행) — `logs monitor --tail 10` 확인 |
 | Portal에서 쓰기 버튼 비활성 | 지갑 chainId ≠ 31337 — 데모 지갑 모드 사용(§3-2) 또는 메타마스크를 31337에 추가 |
 | Demo에서 Execute가 ReviewPending 오류 | 검토시간(ackAt + 120초) 미경과 — **설계된 동작** (카운트다운 확인 후 재시도) |
+| Demo 3단계 Acknowledge 버튼이 안 보임 | ① 요청 생성 직후 **인덱싱 대기**(통상 <5초, 3초 폴링) — 완료 후 버튼 표시(대기 중 안내 문구 표시됨) ② **페이지 새로고침은 세션을 초기화** — 3스텝에 «No request in this page session yet» 안내가 뜨면 1단계에서 요청 재생성(기존 요청은 Audit에 보관) |
 | 요청 실행 시 이체 실패(잔고 부족) | 신규 체인은 Vault 잔고 0 — Demo 화면의 fund 버튼(0.01 ETH) 또는 §4-5 demo-scenario로 예치 |
 | E01/E02가 API 연결 단계에서 실패 | `RS_API_BASE=http://backend:3000` 누락 — 컨테이너에서는 `127.0.0.1:3000`으로 backend에 접근할 수 없다 |
 | 체인 head와 DB 체크포인트 차이가 큼 | monitor 재시작 후 catch-up 중 — `logs monitor`에서 스캔 진행 확인 |
