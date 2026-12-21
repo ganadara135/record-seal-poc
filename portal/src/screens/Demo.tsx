@@ -262,6 +262,65 @@ export default function Demo() {
         </p>
       </div>
 
+      <details className="panel">
+        <summary>
+          <strong>Guided lifecycle — how to use this page, step by step</strong>
+        </summary>
+        <ol className="guide-list">
+          <li>
+            <strong>Connect.</strong> Click <strong>«Start with demo wallet (Requester)»</strong> — no browser extension
+            needed. The demo wallet derives accounts from the public Hardhat development mnemonic (test keys only).
+          </li>
+          <li>
+            <strong>Switch roles with «Act as».</strong> The whole lifecycle is signed from this one page by switching
+            account: Deployer/Executor (0) · <strong>Auditor (1)</strong> · Requester (2) · Recipient (3). An
+            <span className="pill pill-ok">auditor</span> badge appears only for account 1. The current signing address
+            and the Vault balance are shown next to the dropdown.
+          </li>
+          <li>
+            <strong>Step 1 — Requester creates a request.</strong> Enter amount (default 0.001 ETH), validity in seconds
+            (must satisfy <span className="mono">reviewDelay &lt; validity ≤ maxValidity</span> — the allowed range is
+            printed under the form) and recipient (defaults to the Recipient account). If the Vault balance is below the
+            amount, a <strong>«Fund vault (+0.01 ETH)»</strong> button appears. Click <strong>Create request</strong> —
+            the tx hash and block number are your proof of the <em>right to know</em> record.
+          </li>
+          <li>
+            <strong>Step 2 — indexing is automatic.</strong> The page polls every 3s; once the Monitor projects the
+            event, step 2 ticks over («indexed — status "pending"»). No click needed. The Acknowledge button in step 3
+            appears at this moment.
+          </li>
+          <li>
+            <strong>Step 3 — switch «Act as» to Auditor, then Acknowledge.</strong> The button is disabled unless the
+            connected account is the on-chain auditor — that is the <em>right to audit</em> being enforced. ACK accepts
+            the action into the review window; it moves no funds.
+          </li>
+          <li>
+            <strong>Step 4 — watch the forced delay.</strong> A progress bar counts down the review window (local
+            chain: 120s). During it, execute is locked on-chain (<span className="mono">ReviewPending</span>) — this is
+            the pre-execution audit opportunity; anyone can still inspect and veto.
+          </li>
+          <li>
+            <strong>Step 5 — Execute.</strong> When the window elapses the Execute button unlocks. Anyone may submit it
+            (permissionless) — conditions, consumption and transfer happen atomically in one transaction.
+          </li>
+          <li>
+            <strong>Step 6 — verify.</strong> «Open in Audit detail» shows the full on-chain timeline (who signed what,
+            with tx/block proofs); «Run another round» starts a fresh request.
+          </li>
+          <li>
+            <strong>Try the veto path.</strong> The Demo page has no Veto button — right after creating a request (while
+            it is still Pending, i.e. before ACK), switch «Act as» to <strong>Auditor</strong>, open the request under{" "}
+            <strong>Audit</strong> and click <strong>Veto</strong> (irreversible). Return here: within one poll you will
+            see the «permanently blocked» banner — the <em>right to veto</em> in action.
+          </li>
+          <li>
+            <strong>Good to know.</strong> This page keeps its round in memory — refreshing starts a new session
+            (earlier requests stay under Audit). Everything runs on chain 31337 with test ETH only (SIMULATION badge);
+            writes are blocked outside this chain by the same chain guard as the other screens.
+          </li>
+        </ol>
+      </details>
+
       {signingAccount === null && (
         <div className="panel">
           <h2>Connect to begin</h2>
@@ -407,6 +466,18 @@ export default function Demo() {
                       </span>
                     )}
                   </div>
+                )}
+                {phase === "indexing" && (
+                  <p className="muted small">
+                    The Acknowledge button appears as soon as the request is indexed (usually &lt; 5s). If this waits too
+                    long, the Monitor may be down — check the indexer status on the Dashboard.
+                  </p>
+                )}
+                {requestId === null && (
+                  <p className="muted small">
+                    No request in this page session yet — create one in step 1 first. Note: refreshing this page starts a
+                    new session; recorded requests stay visible under Audit.
+                  </p>
                 )}
               </Step>
 
