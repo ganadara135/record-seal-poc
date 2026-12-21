@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Hash } from "viem";
-import { acknowledgeRequest, createTransferRequest, describeError, executeRequest, type TxResult } from "../actions.ts";
+import { acknowledgeRequest, createTransferRequest, describeError, executeRequest, mineLocalBlock, type TxResult } from "../actions.ts";
 import { api, type DetailResponse } from "../api.ts";
 import { DEMO_ROLES, REGISTRY_ADDRESS, REASON_NAMES, VAULT_ADDRESS, localChain, registryAbi, vaultAbi } from "../chain.ts";
 import { WrongChainError } from "../chainGuard.ts";
@@ -279,6 +279,19 @@ export default function Demo() {
   if (onchain !== null && onchain.status === 1 && onchain.ackAt > 0n && policy !== null) {
     reviewRemaining = Number(onchain.ackAt) + Number(policy.reviewDelay) - (nowUnix() + chainSkew);
   }
+
+  // 검토시간 경과 후 온체인 전이 (D-071): 유휴 체인에서는 새 블록이 없어 canExecute의
+  // block.timestamp 조건이 마지막 ACK 블록에 얼어붙는다. 카운트다운이 0이 되면 로컬
+  // 체인(31337 게이트)에서 evm_mine으로 블록을 채굴하고 새로고침한다 — 아직
+  // ReviewPending이면 5초 간격으로 재시도한다 (mineLocalBlock이 체인 가드를 담당).
+  const mineRetryRef = useRef(0);
+  useEffect(() => {
+    if (phase !== "review" || onchain === null || reviewRemaining === null || reviewRemaining > 0) return;
+    const now = Date.now();
+    if (now - mineRetryRef.current < 5_000) return;
+    mineRetryRef.current = now;
+    void mineLocalBlock(wallet.publicClient).then(() => void refresh());
+  }, [phase, onchain, reviewRemaining, wallet.publicClient, refresh]);
 
   const recipientLabel = DEMO_ROLES.find((r) => r.index === 3)?.label ?? "Recipient";
 
