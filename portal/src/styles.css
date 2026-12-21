@@ -584,6 +584,18 @@ tr.clickable:hover td {
 
 /* --- Flow 페이지 (전체 흐름 안내) ------------------------------------------ */
 
+.mermaid-diagram {
+  overflow-x: auto;
+  margin: 4px 0 10px;
+}
+
+.mermaid-diagram svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
 .code-block {
   background: var(--panel-2);
   border: 1px solid var(--border);

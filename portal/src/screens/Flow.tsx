@@ -1,13 +1,15 @@
 // Record Seal Portal — Flow (전체 흐름 안내) 화면
 //
 // 사용자 요청(2026-12-21)으로 추가: "요청 → 인덱싱 → 감사 확인(ACK) → 검토시간 → 실행/거부"
-// 전체 흐름을 사이트 안에서 본다. mermaid 런타임 의존성 없이 네이티브 CSS로 렌더링한다
-// (D-064 — mermaid 패키지 추가는 lockfile 변경 → 이미지 재빌드 → 로컬 in-memory 체인
-// 소실을 의미하므로 하지 않는다). 페이지 하단에 mermaid 원본을 접이식으로 제공해
+// 전체 흐름을 사이트 안에서 본다. 다이어그램은 버전 고정 mermaid(11.17.2)를 jsdelivr CDN으로
+// 브라우저가 동적 로드해 렌더링한다(D-065 — D-064의 «네이티브 렌더링» 결정을 사용자 요청으로
+// 수정; lockfile/이미지 재빌드 없이 현재 체인·데이터를 보존). CDN 실패 시에도 아래 네이티브
+// 스테퍼가 전체 흐름을 대체 표기한다. 페이지 하단에 mermaid 원본을 접이식으로 제공해
 // 외부 렌더러(mermaid.live 등)에 복사·붙여넣기로 쓸 수 있게 한다.
 //
 // UI 텍스트는 영문(D-043 계승 — App.tsx 헤더 주석), 테마는 블랙 단일 스타일시트.
 
+import { useEffect, useState } from "react";
 import { navigate } from "../router.ts";
 
 const MERMAID_SOURCE = `sequenceDiagram
@@ -126,6 +128,83 @@ const RIGHTS: Array<{ right: string; enforced: string; where: string }> = [
   },
 ];
 
+const MERMAID_CDN = "https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.esm.min.mjs";
+
+interface MermaidApi {
+  initialize: (config: Record<string, unknown>) => void;
+  render: (id: string, text: string) => Promise<{ svg: string }>;
+}
+
+function MermaidDiagram({ source }: { source: string }) {
+  const [svg, setSvg] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const run = async (): Promise<void> => {
+      try {
+        // @vite-ignore: 번들러가 CDN URL을 해석하지 않게 둔다 — 런타임 브라우저 import(D-065).
+        const url: string = MERMAID_CDN;
+        const mod = (await import(/* @vite-ignore */ url)) as { default: MermaidApi };
+        const mermaid = mod.default;
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: "base",
+          securityLevel: "strict",
+          themeVariables: {
+            darkMode: true,
+            background: "transparent",
+            primaryColor: "#1a1a21",
+            primaryBorderColor: "#6c5ce7",
+            primaryTextColor: "#e8e8ea",
+            lineColor: "#9a9aa5",
+            secondaryColor: "#131318",
+            tertiaryColor: "#1a1a21",
+            actorBkg: "#1a1a21",
+            actorBorder: "#6c5ce7",
+            actorTextColor: "#e8e8ea",
+            actorLineColor: "#9a9aa5",
+            signalColor: "#e8e8ea",
+            signalTextColor: "#e8e8ea",
+            noteBkgColor: "#1a1a21",
+            noteBorderColor: "#26262e",
+            noteTextColor: "#9a9aa5",
+            labelBoxBkgColor: "#1a1a21",
+            labelBoxBorderColor: "#26262e",
+            labelTextColor: "#e8e8ea",
+            fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+          },
+        });
+        const { svg: rendered } = await mermaid.render("rs-flow-diagram", source);
+        if (!cancelled) setSvg(rendered);
+      } catch {
+        if (!cancelled) setFailed(true);
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [source]);
+
+  if (failed) {
+    return (
+      <p className="muted small" style={{ marginBottom: 0 }}>
+        The mermaid diagram could not be loaded from the CDN (offline or blocked). The step-by-step breakdown below covers
+        the same flow, and the diagram source is available at the bottom of this page.
+      </p>
+    );
+  }
+  if (svg === null) {
+    return (
+      <p className="muted small" style={{ marginBottom: 0 }}>
+        Loading the mermaid diagram from the CDN…
+      </p>
+    );
+  }
+  return <div className="mermaid-diagram" dangerouslySetInnerHTML={{ __html: svg }} />;
+}
+
 export default function Flow() {
   return (
     <div>
@@ -186,6 +265,11 @@ export default function Flow() {
 
       <div className="panel">
         <h2>Full flow</h2>
+        <MermaidDiagram source={MERMAID_SOURCE} />
+        <p className="muted small" style={{ marginBottom: 0 }}>
+          Rendered client-side with mermaid 11.17.2 loaded from jsDelivr (pinned version, no bundle dependency — D-065).
+          The same flow in detail:
+        </p>
         <ol className="stepper">
           {STEPS.map((s) => (
             <li key={s.n}>
@@ -256,8 +340,8 @@ export default function Flow() {
             <strong>Mermaid source</strong> <span className="muted small">— copy into any mermaid renderer (e.g. mermaid.live)</span>
           </summary>
           <p className="muted small">
-            This page renders the flow natively (no mermaid runtime dependency — D-064). The canonical diagram definition is
-            below.
+            The diagram above is rendered with this exact source, loaded from the pinned mermaid CDN build (D-065). Copy it
+            into any mermaid renderer (e.g. mermaid.live) if you prefer.
           </p>
           <pre className="code-block">{MERMAID_SOURCE}</pre>
         </details>
