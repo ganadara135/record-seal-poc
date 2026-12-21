@@ -1150,3 +1150,19 @@ sequenceDiagram을 실렌더링하도록 수정했다(D-064의 네이티브 렌�
   yet…» 안내 표시 + console 오류 0건 — 스크린샷), 인코딩 스캔 통과.
 - 로직(버튼 렌더링 조건)은 무수정 — D-066 판단: 스텝 순서 유지 + 안내 문구로 해소.
   로컬 스택·체인·DB 무수정.
+
+## 2026-12-21 — Demo 화면 통합 + 단계 진행 바 (D-067)
+
+사용자 요청 2건: («how to use this page» 안내와 하단 GUIDED LIFECYCLE 설명 합치기),
+(«사용자가 무슨 단계인지 확인이 필요해» → 진행 바 형식).
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| `portal/src/screens/Demo.tsx` | 수정 | ① 상단 접이식 안내 패널(10항목) 제거 → 스테퍼 패널 제목 «Guided lifecycle — how to use this page, step by step»로 통합 ② 패널 상단에 **라이프사이클 진행 바** + «Step N of 6 — 단계명» 라벨(vetoed=--err, unknown=--warn, aria 속성 포함) ③ «Act as» 패널에 역할 전환·auditor 배지 안내, 스테퍼 아래에 veto 경로·세션 주의 문구 통합 ④ `PHASE_LABELS` 상수 추가 |
+| `portal/src/styles.css` | 수정 | 미사용 `.guide-list` 제거 (진행 바는 기존 `.progress` 재사용) |
+| `docs/DECISIONS.md` | 수정 | D-067 추가 |
+
+- 검증: portal tsc 0 오류, `vite build` exit 0, HMR 반영, **인앱 브라우저 확인**
+  (진행 바 width 16.7% + «Step 1 of 6 — Requester creates a transfer request»
+  라벨, 통합 패널 단일화, 기존 안내 details 소멸, console 오류 0건 — 스크린샷),
+  인코딩 스캔 통과. 로컬 스택·체인·DB 무수정.
