@@ -4,7 +4,7 @@
 // 표시하고, 감사 확인·거부·실행을 지갑에서 직접 서명해 제출한다.
 // 모든 쓰기 전 체인 가드(guardWriteChain) 통과 — E02.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Address, Hash } from "viem";
 import { acknowledgeRequest, describeError, executeRequest, vetoRequest, type TxResult } from "../actions.ts";
 import { api, type DetailResponse } from "../api.ts";
@@ -45,8 +45,10 @@ export default function RequestDetail({ id }: { id: string }) {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [onchain, setOnchain] = useState<OnchainView | null>(null);
   const [onchainError, setOnchainError] = useState<string | null>(null);
-  // 체인 시계 스큐(초) — 카운트다운은 체인 시각 기준 (Demo.tsx 동일 근거)
+  // 체인 시계 스큐(초) — 카운트다운은 체인 시각 기준. 스큐는 새 블록 시점만
+  // 재측정 (유휴 체인에서 매 poll 재측정 시 카운트다운이 얼어붙는 버그 — Demo.tsx 참조)
   const [chainSkew, setChainSkew] = useState(0);
+  const lastBlockTsRef = useRef<bigint | null>(null);
 
   const [pendingAction, setPendingAction] = useState<ActionKind | null>(null);
   const [txResult, setTxResult] = useState<(TxResult & { kind: ActionKind }) | null>(null);
@@ -92,7 +94,10 @@ export default function RequestDetail({ id }: { id: string }) {
         }),
         wallet.publicClient.getBlock(),
       ]);
-      setChainSkew(Number(latestBlock.timestamp) - nowUnix());
+      if (lastBlockTsRef.current === null || latestBlock.timestamp !== lastBlockTsRef.current) {
+        lastBlockTsRef.current = latestBlock.timestamp;
+        setChainSkew(Number(latestBlock.timestamp) - nowUnix());
+      }
       const rec = getRequest as { ackAt: bigint; expiresAt: bigint; status: number };
       const [canExec, reason] = canExecute as [boolean, number];
       setOnchain({

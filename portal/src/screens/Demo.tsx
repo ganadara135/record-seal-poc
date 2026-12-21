@@ -7,7 +7,7 @@
 // 실제 자산/메인넷이 아니며, 데모 지갑은 Hardhat 공개 기본 mnemonic 파생 계정이다.
 // 쓰기 경로는 다른 화면과 동일한 체인 가드(guardWriteChain)를 통과한다 (E02).
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Hash } from "viem";
 import { acknowledgeRequest, createTransferRequest, describeError, executeRequest, type TxResult } from "../actions.ts";
 import { api, type DetailResponse } from "../api.ts";
@@ -56,7 +56,11 @@ export default function Demo() {
   // 체인 시계 스큐(초) = 최근 블록 타임스탬프 − wall clock. EVM 시계는 evm_increaseTime
   // (시간여행 테스트)으로 wall clock보다 앞당겨질 수 있어, 체인 타임스탬프(ackAt 등)와
   // wall clock 기준 카운트다운은 과대 표시된다 — 카운트다운은 체인 시각 기준으로 계산한다.
+  // 스큐는 «새 블록이 채굴된 시점»만 재측정한다: 유휴 체인에서는 마지막 블록
+  // 타임스탬프가 고정되어 매 폴링마다 재측정하면 wall 경과분이 스큐에 흡수되고
+  // 카운트다운(= ackAt + delay − blockTs)이 얼어붙기 때문이다.
   const [chainSkew, setChainSkew] = useState(0);
+  const lastBlockTsRef = useRef<bigint | null>(null);
 
   const [createTx, setCreateTx] = useState<TxResult | null>(null);
   const [ackTx, setAckTx] = useState<TxResult | null>(null);
@@ -117,7 +121,10 @@ export default function Demo() {
     }
     try {
       const block = await wallet.publicClient.getBlock();
-      setChainSkew(Number(block.timestamp) - nowUnix());
+      if (lastBlockTsRef.current === null || block.timestamp !== lastBlockTsRef.current) {
+        lastBlockTsRef.current = block.timestamp;
+        setChainSkew(Number(block.timestamp) - nowUnix());
+      }
     } catch {
       /* 스큐 조회 실패는 이전 값 유지 */
     }

@@ -3,7 +3,7 @@
 // 요청 projection 목록 + 상태 필터 + 30초 폴링. 행 클릭 → 상세(Action) 화면.
 // 표시는 오프체인 인덱스이며, 진실은 온체인 상태다 (상세 화면에서 대조).
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ListResponse, type ProjectionRequest } from "../api.ts";
 import { describeError } from "../actions.ts";
 import { usePolling } from "../hooks.ts";
@@ -25,15 +25,20 @@ export default function Audit({ initialStatus }: { initialStatus?: string }) {
   const [status, setStatus] = useState<string | undefined>(initialStatus);
   const [data, setData] = useState<ListResponse<ProjectionRequest> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // 체인 시계 스큐(초) — expiresAt 카운트다운은 체인 시각 기준 (Demo.tsx 동일 근거)
+  // 체인 시계 스큐(초) — expiresAt 카운트다운은 체인 시각 기준. 스큐는 새 블록
+  // 시점만 재측정 (유휴 체인에서 매 poll 재측정 시 카운트다운이 얼어붙는 버그 — Demo.tsx 참조)
   const [chainSkew, setChainSkew] = useState(0);
+  const lastBlockTsRef = useRef<bigint | null>(null);
 
   useEffect(() => {
     let stopped = false;
     const measure = async (): Promise<void> => {
       try {
         const block = await wallet.publicClient.getBlock();
-        if (!stopped) setChainSkew(Number(block.timestamp) - nowUnix());
+        if (lastBlockTsRef.current === null || block.timestamp !== lastBlockTsRef.current) {
+          lastBlockTsRef.current = block.timestamp;
+          if (!stopped) setChainSkew(Number(block.timestamp) - nowUnix());
+        }
       } catch {
         /* 스큐 조회 실패는 이전 값 유지 */
       }
