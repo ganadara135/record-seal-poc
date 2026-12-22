@@ -169,6 +169,10 @@ record-seal (저장소 루트)
   Record-Seal-Ethereum-PoC-PLAN.md  추진 계획서 (기준 문서)
   compose.yaml                   공통 Compose (hardhat 서비스)
   compose.dev.yaml               개발 오버라이드 (127.0.0.1:8545/3000/5173 노출 + postgres/monitor/backend/portal 서비스)
+  compose.prod.yaml              운영 Compose (P7 — GHCR 이미지 전용, ports 없음, 서버 적용 대기)
+  docker/                        운영 이미지 Dockerfile (P7)
+    Dockerfile.app               hardhat·monitor·backend 공유 런타임 이미지
+    Dockerfile.portal            portal 정적 서빙 이미지 (vite build → vite preview)
   .env.example                   환경 변수 예시 (P4 Monitor/API RS_* + P5 Portal VITE_* 변수 문서화)
   package.json                   npm workspaces 루트 (단일 lockfile)
   blockchain/                    컨트랙트 워크스페이스 (@record-seal/blockchain)
@@ -186,6 +190,7 @@ record-seal (저장소 루트)
     scripts/check-node.ts        RPC 스모크 (viem)
     scripts/export-manifest.ts   Ignition 산출물 → 배포 매니페스트 생성
     scripts/healthcheck-rpc.mjs  컨테이너 healthcheck
+    scripts/boot-prod.ts         운영 부트 스크립트 (P7 — 기동 시 배포·매니페스트·입금 시드, 멱등)
   packages/sdk/                  viem 기반 로컬 시나리오 CLI (@record-seal/sdk, D-018)
     src/scenario.ts              5스텝 감사 흐름 재현·검증 (체인 ID 31337 가드)
     src/actionHash.ts            actionHash 규약 v1 viem 미러
@@ -226,7 +231,21 @@ record-seal (저장소 루트)
   docs/                          TASKS / PROGRESS / DECISIONS / ARCHITECTURE / SECURITY
 ```
 
-P6~P7에서 `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조).
+P6~P7에서 `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조). → P7에서 `compose.prod.yaml`·`docker/`가 추가됨 (아래 «운영 배포» 절).
+
+## 운영 배포 (P7 — 서버 적용 대기)
+
+운영은 AWS Lightsail 위 Coolify가 **GHCR 이미지 pull 전용**으로 실행한다 (서버에서 빌드하지 않음). 데모 체인은 스택 내 Hardhat 노드(chainId 31337, 인메모리 — D-074)다.
+
+```powershell
+# 서버에서 (환경 변수: TAG·POSTGRES_USER·POSTGRES_PASSWORD — .env.example «P7»):
+docker compose -f compose.prod.yaml config      # 검증
+docker compose -f compose.prod.yaml up -d       # 기동 — hardhat이 배포·시드까지 멱등 수행
+```
+
+- 이미지는 main push 시 CI가 빌드·push한다 (`ghcr.io/ganadara135/record-seal-poc-app|portal:sha-<short>` + `:latest`). 배포 트리거(Coolify 웹훅)는 `COOLIFY_WEBHOOK` 시크릿 설정 시 활성화된다.
+- **서버 재시작 시 데모 데이터가 전부 소실된다** (인메모리 체인 — 컨트랙트는 재기동 시 자동재배포·재시드되지만 데모 중 생성된 요청 내역은 복구되지 않음). 공개 자료에 이 한계를 명시한다.
+- 상세 계획·위험: [docs/P7-DEPLOY-PLAN.md](./docs/P7-DEPLOY-PLAN.md)
 
 ## 개발 규칙 요약
 

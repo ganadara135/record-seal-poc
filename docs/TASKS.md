@@ -96,10 +96,10 @@
 
 **인수 기준**: demo.sas-security.site HTTPS + healthcheck, 재시작/롤백.
 
-- [ ] compose.prod.yaml (비루트, 읽기 전용 fs, healthcheck, restart, secrets) — hardhat 노드 서비스(31337) 포함, RPC는 동일 origin 프록시·원시 포트 미노출 (D-074)
-- [ ] 체인 기동 시 컨트랙트 자동 배포 + 입금 재시드 (인메모리 재시작 복구, 멱등)
+- [x] compose.prod.yaml (비루트, 읽기 전용 fs, healthcheck, restart, secrets) — hardhat 노드 서비스(31337) 포함, RPC는 동일 origin 프록시·원시 포트 미노출 (D-074) — 파일 작성·로컬 검증 완료(2026-12-22), 서버 적용은 미완료
+- [x] 체인 기동 시 컨트랙트 자동 배포 + 입금 재시드 (인메모리 재시작 복구, 멱등) — `blockchain/scripts/boot-prod.ts`, 컨테이너 내 실행 테스트 완료(2026-12-22)
 - [ ] VPS 서버(제공자 미정 — Lightsail 가설 또는 저가 대안), 리버스 프록시, DNS + TLS
-- [ ] GHCR 이미지 빌드, CI/CD 확장
+- [ ] GHCR 이미지 빌드, CI/CD 확장 — ci.yml «images»/«deploy» 잡 작성 완료(2026-12-22), 첫 main push 시 실제 빌드·push 검증 필요
 - [ ] D01/D02 테스트 (체인 재시작 시 동작 문서화 포함)
 
 ---

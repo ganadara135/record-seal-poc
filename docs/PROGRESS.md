@@ -1300,3 +1300,24 @@ Vault.requester() 전용). reload는 불필요했고 역할 전환만으로 재�
 - 근거: 인터랙티브 데모 지갑은 31337 전용(D-048), 테스트넷 자금·외부 RPC 의존 제거, 실측 스택 사용량 약 550MB RAM, compose 구조 그대로 재사용.
 - 트레이드오프: 재시작 시 데모 데이터 소실 — 기동 시 자동 재배포·재시드(멱등)로 대응하고 공개 자료에 한계 명시.
 - 부록(호스팅 조사, 미구매): OVH 캐나다 사이트(사용자 로그인 브라우저)에서 VPS-1(2 vCore/4GB/40GB NVMe, 주간 백업·무제한 트래픽) .54/월 확인 — 그러나 configurator가 «No VPS is available at the moment»(품절). Eco 라인은 .80부터. 제공자 선택은 계속 미정.
+
+## 2026-12-22 — P7 운영 배포 파일 준비 (compose.prod.yaml·GHCR 이미지 파이프라인)
+
+P7 1단계(로컬 산출물)를 작성했다. 서버 배포(인스턴스·Coolify·DNS·TLS)는 후속 작업이며 이번 범위에는 없다.
+
+| 파일 | 종류 | 내용 |
+|---|---|---|
+| compose.prod.yaml | 신규 | Coolify 단일 실행 파일 — GHCR 이미지 전용(서버 빌드 없음), ports 없음, healthcheck 유지, non-root, monitor/backend는 읽기 전용 fs, 시크릿은 placeholder만 |
+| docker/Dockerfile.app | 신규 | hardhat·monitor·backend 공유 런타임 이미지 (node:24, non-root 빌드, artifacts 포함) |
+| docker/Dockerfile.portal | 신규 | portal 정적 서빙 이미지 (vite build → vite preview, VITE_RPC_URL=/rpc 빌드타임 인라인 — D-074) |
+| blockchain/scripts/boot-prod.ts | 신규 | 운영 부트 스크립트 — 노드 기동 → 컨트랙트 배포(멱등, 결정론적 주소 코드 확인) → 매니페스트 → 입금 시드(1 ETH 미만 보충) → 노드 유지 |
+| blockchain/scripts/export-manifest.ts | 수정 | RS_MANIFEST_OUT 출력 경로 오버라이드 추가 (기본값 불변) |
+| portal/vite.config.ts | 수정 | preview 설정 추가 (vite preview 정적 서빙 + allowedHosts에 demo.sas-security.site) |
+| .github/workflows/ci.yml | 확장 | «images» 잡(matrix 2종, needs: smoke, main만 push, packages: write) + «deploy» 잡(COOLIFY_WEBHOOK 시크릿 미설정 시 skip) + smoke에 prod compose 검증 단계 |
+| .env.example | 수정 | «P7» 섹션 — TAG·POSTGRES_* placeholder + COOLIFY_WEBHOOK(저장소 시크릿) 안내 |
+| README.md / docs/TASKS.md | 수정 | 운영 배포 사용법 + «재시작 시 데모 데이터 소실» 고지, P7 체크박스 2건 완료 표시 |
+
+- 설계 결정: hardhat·monitor·backend는 동일 소스·의존성이라 이미지를 하나로 두었다 (ghcr.io/ganadara135/record-seal-poc-app) — CI matrix는 app/portal 2종. 배포 매니페스트는 named volume(deployments)로 hardhat(쓰기)↔monitor(읽기) 공유. monitor 기동 명령은 마이그레이션(idempotent) → vault 등록(hardhat 배포 완료까지 재시도) → 감시 루프.
+- RS_CONFIRMATIONS=0: 인메모리 체인(D-074)에서 dev 스택과 동일한 이유(마지막 블록 무한 «미확정» 방지)로 적용.
+- 검증 결과: 아래 «P7 검증 결과» 절에 기록 (이미지 빌드·부트 스크립트 컨테이너 실행·compose config 검증).
+- 남은 위험: Coolify 라우팅(/rpc·/api·/health)은 서버 UI 설정이라 저장소로 검증 불가. GHCR push·Actions는 첫 main push까지 미검증 — 로컬 docker build/compose config로 대체 검증했다.
