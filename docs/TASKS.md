@@ -92,15 +92,15 @@
 
 ---
 
-## P7 — 운영 배포 (1/18–1/24) ⬜
+## P7 — 운영 배포 (1/18–1/24) ✅ 완료 (2026-12-22)
 
 **인수 기준**: demo.sas-security.site HTTPS + healthcheck, 재시작/롤백.
 
-- [x] compose.prod.yaml (비루트, 읽기 전용 fs, healthcheck, restart, secrets) — hardhat 노드 서비스(31337) 포함, RPC는 동일 origin 프록시·원시 포트 미노출 (D-074) — 파일 작성·로컬 검증 완료(2026-12-22), 서버 적용은 미완료
-- [x] 체인 기동 시 컨트랙트 자동 배포 + 입금 재시드 (인메모리 재시작 복구, 멱등) — `blockchain/scripts/boot-prod.ts`, 컨테이너 내 실행 테스트 완료(2026-12-22)
-- [ ] VPS 서버(제공자 미정 — Lightsail 가설 또는 저가 대안), 리버스 프록시, DNS + TLS
-- [ ] GHCR 이미지 빌드, CI/CD 확장 — ci.yml «images»/«deploy» 잡 작성 완료(2026-12-22), 첫 main push 시 실제 빌드·push 검증 필요
-- [ ] D01/D02 테스트 (체인 재시작 시 동작 문서화 포함)
+- [x] compose.prod.yaml (비루트, 읽기 전용 fs, healthcheck, restart, secrets) — hardhat 노드 서비스(31337) 포함, RPC는 동일 origin 프록시·원시 포트 미노출 (D-074) — Coolify «Managed by Coolify»로 서버 적용 완료
+- [x] 체인 기동 시 컨트랙트 자동 배포 + 입금 재시드 (인메모리 재시작 복구, 멱등) — `blockchain/scripts/boot-prod.ts`, 서버에서 컨테이너 restart로 재검증(2026-12-22)
+- [x] 서버·리버스 프록시·DNS + TLS — Lightsail Sydney 2GB(13.237.186.125) + Coolify v4.7.13(D-075) + Gabia A 레코드 + Let's Encrypt 자동 발급, 방화벽 22/80/443만 개방
+- [x] GHCR 이미지 빌드, CI/CD — ci.yml «images» 잡 실제 빌드·push 검증 완료(커밋 65e47d5, CI green). «deploy» 잡은 제거 — 웹훅 자동화 보류, 수동 Deploy 전환(D-076)
+- [x] D01/D02 테스트 — D01: 공개 HTTPS(포털 200, /health/ready, /rpc eth_chainId=31337, /api/v1 정상) + 8545/5432/8000 외부 비노출 확인. D02: hardhat 컨테이너 restart → boot-prod 재실행(재배포·매니페스트·시드) 검증 (2026-12-22, 상세: P7-DEPLOY-PLAN.md §9)
 
 ---
 
@@ -116,4 +116,4 @@
 
 ### 우선 개발 순서
 
-P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20), P2 완료(2026-12-20), P3 완료(2026-12-20), P4 완료(2026-12-20, P4-a·P4-b·P4-c), P5 완료(2026-12-20), P6 완료(2026-12-21, Sepolia 배포·검증·E03). 다음: **P7 운영 배포**.
+P1 → P2 → P3 핵심 경로. P1 완료(2026-12-20), P2 완료(2026-12-20), P3 완료(2026-12-20), P4 완료(2026-12-20, P4-a·P4-b·P4-c), P5 완료(2026-12-20), P6 완료(2026-12-21, Sepolia 배포·검증·E03), P7 완료(2026-12-22, Lightsail+Coolify 공개 데모 가동). 다음: **P8 독립성 실증·공개**.

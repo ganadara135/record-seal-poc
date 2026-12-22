@@ -1321,3 +1321,42 @@ P7 1단계(로컬 산출물)를 작성했다. 서버 배포(인스턴스·Coolif
 - RS_CONFIRMATIONS=0: 인메모리 체인(D-074)에서 dev 스택과 동일한 이유(마지막 블록 무한 «미확정» 방지)로 적용.
 - 검증 결과: 아래 «P7 검증 결과» 절에 기록 (이미지 빌드·부트 스크립트 컨테이너 실행·compose config 검증).
 - 남은 위험: Coolify 라우팅(/rpc·/api·/health)은 서버 UI 설정이라 저장소로 검증 불가. GHCR push·Actions는 첫 main push까지 미검증 — 로컬 docker build/compose config로 대체 검증했다.
+
+## 2026-12-22 — P7 운영 배포 완료 (Lightsail Sydney + Coolify, demo.sas-security.site 가동)
+
+P7 전체를 서버에 실행했다. 공개 데모가 https://demo.sas-security.site 에서 동작하며, D01(공개 HTTPS·포트 비노출)·D02(체인 재시작 복구)를 서버에서 검증했다.
+
+### 인프라 (사용자 승인 범위에서 브라우저 자동화로 수행)
+
+- Lightsail Sydney(ap-southeast-2) 2GB 인스턴스 13.237.186.125, $12/월 — 4GB 플랜은 신계정에서 차단되어 폴백. 방화벽 22/80/443만 개방(8545/5432/8000 외부 비노출 실측 확인).
+- Coolify v4.7.13 설치, Coolify 컨테이너 5개 healthy, nightly 자동 업데이트 Disabled. 대시보드는 방화벽 미개방 + SSH 터널(localhost:8000) 경유만 허용.
+- Gabia A 레코드 demo → 고정 IP, 전파 확인. TLS는 Coolify Let's Encrypt 자동 발급(Cloudflare 미사용).
+- 서버 백업 주의: /data/coolify/source/.env 오프서버 백업은 미완(사용자 소유 작업).
+- Budget 알람 record-seal-demo($30/월) 수신 메일을 kcod@kakao.com으로 변경(사용자 요청).
+
+### 애플리케이션
+
+- Coolify 프로젝트 record-seal-demo, 앱 record-seal-poc:main, 배포 파일 compose.prod.yaml «Managed by Coolify».
+- 이미지 2종 GHCR 공개 pull 확인(익명 manifest 200): record-seal-poc-app(hardhat·monitor·backend 공용) + record-seal-poc-portal.
+- 라우팅(Coolify Domains, 경로 기반, «Keep paths as-is», 전부 HTTPS + HTTP→HTTPS): / → portal:5173, /api·/health → backend:3000, /rpc → hardhat:8545. Keep paths as-is가 필수 — backend가 /api/v1/...·/health/ready 전체 경로를 기대.
+- DB 자격증명은 Coolify 환경변수 패널에만 보관(리포·채팅 로그 미기록).
+- 첫 배포 실패와 복구: compose.prod.yaml의 ${POSTGRES_USER:?...} 플레이스홀더가 build 단계 인터폴레이션에서 «variable is missing a value»로 실패 — Coolify build 단계에는 런타임 환경변수가 실리지 않기 때문. 환경변수 패널에 POSTGRES_USER/PASSWORD/DB를 저장(Developer view 텍스트 편집)한 뒤 재배포로 성공.
+- CI: 커밋 65e47d5에서 CI green — smoke 통과, GHCR 이미지(app+portal) 빌드·push 성공.
+
+### 검증 (2026-12-22, 실측)
+
+- 프로덕션 5개 컨테이너 전부 running/healthy (서버 docker ps).
+- D02: hardhat 컨테이너 docker restart → SIGTERM 정리 → 재기동 → boot-prod 재실행(Ignition 재배포 registry 0x5FbD…0aa3 / vault 0xe7f1…512, 매니페스트 생성, 1 ETH 입금 시드) — 멱등 복구 확인.
+- D01: https://demo.sas-security.site/ 200(포털 로드, chain 31337), /health/ready → ready(migration 001, RPC 정상), /rpc eth_chainId → 0x7a69, /api/v1/monitor/status → lag 0·outbox delivered 1. 8545/5432 외부 TCP 실패 확인.
+
+### 결정
+
+- D-075: Coolify v4.7.13 채택(라우팅·TLS·자동 재기동). D-076: 배포 트리거 수동 전환 — 웹훅 URL이 8000 포트 HTTP 평문뿐이라 방화벽 정책과 충돌, ci.yml deploy 잡 제거. main push 후 Coolify UI «Deploy» 클릭으로 배포.
+- 배포 중 생성했던 Coolify API 토큰(github-actions-deploy)은 수동 배포로 전환됨에 따라 즉시 폐기했다.
+
+### 남은 위험·후속
+
+- 2GB RAM에서 Coolify 스택 포함 ~1.9GB 사용 — 스왑 없이 동작 중이나 OOM 감시 필요.
+- Coolify «Managed by Coolify» 모드에서 build 단계가 compose 인터폴션을 다시 시도하는 특이 동작 — compose.prod.yaml 수정 시 배포 실패 가능(환경변수 저장 선행).
+- 웹훅 자동화가 필요해지면 D-076의 대안(전용 HTTPS 도메인 + 리버스 프록시, 또는 CI SSH 배포) 재논의.
+- 재시작 시 데모 데이터 소실 고지는 공개 자료(P8)에 반영.

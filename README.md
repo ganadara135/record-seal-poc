@@ -233,19 +233,21 @@ record-seal (저장소 루트)
 
 P6~P7에서 `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 참조). → P7에서 `compose.prod.yaml`·`docker/`가 추가됨 (아래 «운영 배포» 절).
 
-## 운영 배포 (P7 — 서버 적용 대기)
+## 운영 배포 (P7 — 완료, 2026-12-22 가동)
 
-운영은 AWS Lightsail 위 Coolify가 **GHCR 이미지 pull 전용**으로 실행한다 (서버에서 빌드하지 않음). 데모 체인은 스택 내 Hardhat 노드(chainId 31337, 인메모리 — D-074)다.
+공개 데모: **https://demo.sas-security.site** — AWS Lightsail Sydney 2GB 위 Coolify v4.7.13이 **GHCR 이미지 pull 전용**으로 실행한다 (서버에서 빌드하지 않음). 데모 체인은 스택 내 Hardhat 노드(chainId 31337, 인메모리 — D-074)다. 라우팅: `/`→portal, `/api`·`/health`→backend, `/rpc`→hardhat (Coolify 경로 기반, TLS 자동 — D-075).
 
 ```powershell
-# 서버에서 (환경 변수: TAG·POSTGRES_USER·POSTGRES_PASSWORD — .env.example «P7»):
-docker compose -f compose.prod.yaml config      # 검증
-docker compose -f compose.prod.yaml up -d       # 기동 — hardhat이 배포·시드까지 멱등 수행
+# 배포 절차 (수동 — D-076): main push로 GHCR 이미지가 갱신된 뒤
+# Coolify UI(SSH 터널 localhost:8000 경유)에서 앱 «Deploy» 클릭.
+# 서버에서 직접 확인:
+docker ps                                    # 프로덕션 5개 컨테이너 healthy 확인
+curl.exe -fsS https://demo.sas-security.site/health/ready
 ```
 
-- 이미지는 main push 시 CI가 빌드·push한다 (`ghcr.io/ganadara135/record-seal-poc-app|portal:sha-<short>` + `:latest`). 배포 트리거(Coolify 웹훅)는 `COOLIFY_WEBHOOK` 시크릿 설정 시 활성화된다.
+- 이미지는 main push 시 CI가 빌드·push한다 (`ghcr.io/ganadara135/record-seal-poc-app|portal:sha-<short>` + `:latest`). 웹훅 자동 배포는 보류다 — Coolify 웹훅 URL의 8000 포트 HTTP 평문 문제가 방화벽 정책(22/80/443)과 충돌하기 때문이며, Coolify UI «Deploy» 수동 클릭으로 대체한다 (D-076).
 - **서버 재시작 시 데모 데이터가 전부 소실된다** (인메모리 체인 — 컨트랙트는 재기동 시 자동재배포·재시드되지만 데모 중 생성된 요청 내역은 복구되지 않음). 공개 자료에 이 한계를 명시한다.
-- 상세 계획·위험: [docs/P7-DEPLOY-PLAN.md](./docs/P7-DEPLOY-PLAN.md)
+- 상세 실행 결과·위험: [docs/P7-DEPLOY-PLAN.md](./docs/P7-DEPLOY-PLAN.md) §9
 
 ## 개발 규칙 요약
 

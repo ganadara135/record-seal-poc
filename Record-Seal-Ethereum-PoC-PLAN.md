@@ -344,29 +344,28 @@ P1 → P2 → P3가 핵심 경로다. 이 세 단계가 통과해야 화면과 �
 
 - 기존 sas-security.site는 소개용으로 유지. 신규 demo.sas-security.site에 PoC를 독립 배포.
 - **공개 데모 체인: 스택 내 Hardhat 노드(chainId 31337, 인메모리) — D-074 변경.** 운영 데모는 로컬 개발과 동일한 compose 스택을 올리며, 인터랙티브 데모 지갑(31337 전용, D-048)이 그대로 동작한다. 테스트넷 자금·외부 RPC가 필요 없다. 인메모리 상태는 재시작 시 소실되므로 기동 시 컨트랙트를 자동 재배포하고 입금 재시드한다 — 서버 재시작하면 데모 데이터가 전부 사라지며, 이 한계를 공개 자료에 명시한다.
-- AWS Lightsail Linux 2GB / 2 vCPU부터 시작하는 가설. 이전 확인 기준 월 $12(공인 IPv4), 4GB $24. 스택 5개 서비스 실측 사용량 약 550MB RAM이라 2GB급으로 충분하다. VPS 제공자(Lightsail/OVH 등) 선택은 별건 — 미정. 실제 리전/요금·세금·백업·RPC 사용량·약정 등은 구매 직전 확인.
-- 이미지 빌드는 GitHub Actions에서 수행, 서비스 서버에는 검증된 이미지 pull. PoC에는 Kubernetes 불필요.
-- Cloudflare DNS + TLS Full (strict) 또는 Nginx의 공개 CA 인증서 적용. HTTP→HTTPS 리디렉션. 운영 서버는 443/80만 서비스 공개, SSH는 관리자 접근 제한. DB/내부 API/RPC 비공개.
+- **실행 결과(2026-12-22, D-075)**: AWS Lightsail Sydney(ap-southeast-2) 2GB(1 vCPU) $12/월, 고정 IPv4 13.237.186.125 — 4GB 플랜은 신계정에서 차단되어 2GB로 시작. 스택 5서비스 + Coolify 포함 RAM 실측 ~1.9GB로 2GB에서 빠듯하게 동작(감시 필요). Coolify v4.7.13이 리버스 프록시·TLS·프로세스 관리를 담당하며, 대시보드는 방화벽 미개방 + SSH 터널 경유로만 접근한다.
+- 이미지 빌드는 GitHub Actions에서 수행, 서비스 서버에는 검증된 이미지 pull(GHCR 공개 패키지 2종: app·portal). PoC에는 Kubernetes 불필요.
+- DNS는 Gabia A 레코드(demo → 고정 IP) + Coolify 내장 Let's Encrypt TLS(Cloudflare 미사용 — 가설 변경). HTTP→HTTPS 리디렉션. 운영 서버는 443/80만 서비스 공개, SSH(22)만 관리자 접근. DB(5432)/RPC(8545)/Coolify 패널(8000) 비공개 — 외부 비노출 실측 확인.
 - 운영 시작 시 포털과 API는 같은 HTTPS origin 사용. CORS·CSP 등 보안 헤더, rate limit 적용.
 - 운영은 Sepolia 등 외부 RPC에 의존하지 않는다(체인이 스택 내부 — D-074). 포털 브라우저는 리버스 프록시로 중계되는 동일 origin 경로(예: /rpc, `VITE_RPC_URL`)로 RPC에 접속하고, 원시 8545/5432 포트는 외부에 노출하지 않는다(D01 의도 유지). 독립 Monitor(M04, P8)는 독립성 검증용으로 다른 RPC/Sepolia를 계속 사용한다.
 - 별도 감시 서버는 실제 독립성 검증 시점에 추가. 월 $7 추가는 가정치. 기업 운영용 SLA 및 비용은 별도 평가.
 
 ### 10.2 배포 과정
 
-1. Pull Request → contract/API/Portal test → lint/type check → 이미지 빌드 → GHCR 태그/digest 기록.
+1. Pull Request → contract/API/Portal test → lint/type check → 이미지 빌드 → GHCR 태그/digest 기록. (실행: ci.yml «smoke»+«images» 잡, main push 시 app·portal 이미지 GHCR push 완료.)
 2. 운영 스택(Hardhat 노드)의 컨트랙트는 기동 시 자동 배포(Ignition/스크립트)되고 입금을 재시드한다 — 인메모리 상태는 재시작마다 소실되므로 이 절차는 멱등이어야 한다(D-074). Sepolia 컨트랙트 배포(P6 완료)는 온체인 실증 근거(E03)로만 유지하며 운영 런타임 경로에는 포함하지 않는다.
-3. 운영 서버에 Compose 파일과 주소 매니페스트, 비밀 파일 준비.
-4. DB 백업 → 마이그레이션 → 앱 이미지 pull/up → readiness 확인 → 브라우저 스모크.
-5. 실패 시 이전 이미지 버전으로 복원. 비가역 DB 마이그레이션은 별도 백업 복구 계획. 스마트 컨트랙트 자체는 앱 롤백과 다른 생명주기를 가지므로 새 버전 배포/테스트 Vault 이전 정책 필요.
-6. 모니터링 — disk/RAM, RPC 오류율, index lag, 최신 이벤트 시간, 알림 outbox 실패, API 상태.
-7. 정기 백업 및 복구 시험. DB 상태는 인덱스를 재구축할 수 있으나 알림 설정·오프체인 데이터는 별도 복구 필요.
+3. **배포 트리거는 수동(D-076)**: main push로 GHCR 이미지가 갱신되면 Coolify UI «Deploy» 클릭 — 서버는 compose.prod.yaml «Managed by Coolify»로 pull/up. Coolify 웹훅 자동화는 웹훅 URL의 8000 포트 HTTP 평문 문제가 방화벽 정책(22/80/443)과 충돌해 보류.
+4. DB 자격증명·런타임 비밀은 Coolify 환경변수 패널에 보관(리포 미커밋). 마이그레이션은 monitor 기동 시 idempotent 적용.
+5. 실패 시 Coolify UI에서 이전 배포로 롤백. 비가역 DB 마이그레이션은 별도 백업 복구 계획. 스마트 컨트랙트 자체는 앱 롤백과 다른 생명주기를 가지므로 새 버전 배포/테스트 Vault 이전 정책 필요.
+6. 모니터링 — disk/RAM(2GB 인스턴스는 특히), RPC 오류율, index lag, 최신 이벤트 시간, 알림 outbox 실패, API 상태.
+7. 정기 백업 및 복구 시험. DB 상태는 인덱스를 재구축할 수 있으나 알림 설정·오프체인 데이터는 별도 복구 필요. Coolify 설치 파일(/data/coolify/source/.env)의 오프서버 백업도 포함.
 
 ```bash
-# 배포 명령 예시 (P7에서 파일 작성 후)
-docker compose -f compose.yaml -f compose.prod.yaml config
-docker compose -f compose.yaml -f compose.prod.yaml pull
-docker compose -f compose.yaml -f compose.prod.yaml up -d
-docker compose -f compose.yaml -f compose.prod.yaml ps
+# 배포 후 스모크 (로컬 PowerShell 또는 서버)
+curl.exe -fsS https://demo.sas-security.site/health/ready
+curl.exe -fsS https://demo.sas-security.site/api/v1/monitor/status
+# /rpc 는 JSON 본문 POST (eth_chainId → 0x7a69 기대)
 ```
 
 서버 과금 및 DNS 변경, 공개 저장소 전환, 메인넷 관련 작업은 사용자가 명시적으로 승인한 범위에서만 수행한다. 자동화에는 장기 개인키를 노출하지 않는다.
@@ -375,7 +374,7 @@ docker compose -f compose.yaml -f compose.prod.yaml ps
 
 ### 필수 제출 패키지
 
-- 공개 URL + GitHub 저장소(라이선스 검토 후) + 커밋 SHA. 데모 URL은 스택 내 Hardhat(인메모리) 체인에서 동작하며 재시작하면 상태가 초기화됨을 명시(D-074).
+- 공개 URL(https://demo.sas-security.site — 2026-12-22 가동) + GitHub 저장소(라이선스 검토 후) + 커밋 SHA. 데모 URL은 스택 내 Hardhat(인메모리) 체인에서 동작하며 재시작하면 상태가 초기화됨을 명시(D-074).
 - Sepolia 배포 주소, 검증 가능한 Solidity 소스, 테스트 명령, 배포 블록, 테스트 tx 링크.
 - 정상 요청·감사 확인·거부·실행 상태 검증 및 원본 로그 복원 영상(2~3분).
 - 독립 Monitor의 재설치·재생 방법 및 API 장애 시 지갑 직접 호출 방법.

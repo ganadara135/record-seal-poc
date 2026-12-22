@@ -446,3 +446,15 @@
 - **결정**: P7 공개 데모(demo.sas-security.site)는 로컬 개발과 동일한 compose 스택을 그대로 가동한다 — 체인은 스택 내 Hardhat 노드(chainId 31337, 인메모리). 포털 브라우저는 리버스 프록시로 중계되는 동일 origin 경로(예: /rpc, VITE_RPC_URL)로 RPC에 접속하고 원시 8545/5432 포트는 외부에 노출하지 않는다(D01 의도 유지). 컨트랙트는 체인 기동 시 자동 배포(Ignition/스크립트)되고 입금도 재시드한다 — 멱등 필수. Sepolia는 운영 런타임 경로에서 제외하고 P6/E03 온체인 실증 근거로만 유지한다.
 - **이유**: 사용자 결정(«배포 버전도 Hardhat으로 계획 변경»). ① 인터랙티브 데모 지갑은 31337 전용(D-048) — 공개 데모도 지갑 확장 없이 동작해야 하며 Sepolia 방식에서는 인터랙티브 데모가 사라진다. ② 테스트넷 자금·폴라트·외부 RPC 속도 제한 의존 제거. ③ 스택 5개 서비스 실측 약 550MB RAM — 저가 VPS 1대로 충분. ④ P1~P5 compose 구조 재사용, 코드 변경 0에 수렴.
 - **트레이드오프**: 인메모리 체인 상태는 재시작 시 소실 → 데모 데이터가 서버 재시작마다 사라짐. PLAN §11 공개 자료에 한계 명시 필수(«재시작 시 상태 초기화»). 독립 Monitor(M04, P8)는 독립성 검증용으로 다른 RPC/Sepolia를 계속 사용한다. 호스팅 제공자(Lightsail/OVH 등) 선택은 별건 — 이 결정은 체인 구성에 한한다.
+
+## D-075 — 프로덕션 오케스트레이션: Coolify v4.7.13 채택 (Lightsail Sydney)
+
+- **결정**: P7 공개 데모는 AWS Lightsail Sydney(2GB, 13.237.186.125, Ubuntu 24.04) 위에 Coolify v4.7.13을 설치하고, 단일 compose.prod.yaml을 «Managed by Coolify» 앱으로 등록한다. 이미지는 GHCR 공개 패키지 2종(record-seal-poc-app: hardhat·monitor·backend 공용, record-seal-poc-portal)으로 분리하고 배포 시 pull만 한다. 라우팅은 Coolify Domains 경로 기반(Keep paths as-is): / → portal:5173, /api·/health → backend:3000, /rpc → hardhat:8545, 전부 HTTPS + Let's Encrypt + HTTP→HTTPS 리다이렉트. DNS는 Gabia A 레코드(demo → 고정 IP), Cloudflare 미사용. Coolify 대시보드는 방화벽 미개방(22/80/443만 허용) + SSH 터널 경유로만 접근한다. nightly 자동 업데이트는 Disabled.
+- **이유**: ① 사용자에게 웹 UI 기반 재기동·로그·롤백(D02)을 제공하면서 무료 자기호스팅으로 TLS·리버스 프록시를 자동화한다. ② 경로 기반 라우팅이면 동일 origin(D-074)을 추가 포트 개방 없이 유지할 수 있다. ③ 4GB 플랜이 신계정에서 차단되어 2GB 13.237.186.125/2GB 실행 — 스택 RAM 실측 ~1.9GB로 한계 이내이나 모니터링 대상.
+- **트레이드오프**: Coolify 단일 유지보더 리스크(D-074 조사 결론) — 단일 파일·healthcheck·자동업데이트 off로 완화. «Keep paths as-is»가 필수: backend가 /api/v1/...·/health/ready 전체 경로를 기대하므로 Coolify 기본값(strip)이면 404가 난다. 배포 파일 변경은 Coolify UI 저장과 리포 커밋을 모두 갱신해야 어긋남이 없다. 대시보드 SSH 터널 세션이 끊기면 관리 불가 — 재터널링 절차 문서화 필요.
+
+## D-076 — 배포 트리거: 수동 배포로 전환 (Coolify 웹훅 자동화 보류)
+
+- **결정**: CI의 deploy 잡(웹훅 호출)을 ci.yml에서 제거한다. 배포 절차는 «main push → Actions가 GHCR 이미지 갱신 → Coolify UI에서 Deploy 클릭»의 수동 흐름으로 고정한다. 필요 시점에는 ① Coolify 전용 HTTPS 도메인 + 리버스 프록시 또는 ② CI의 SSH 직접 배포를 재논의한다.
+- **이유**: Coolify 웹훅 URL은 http://<고정IP>:8000/api/v1/deploy?uuid=... 뿐이며, 8000 포트를 방화벽에 열면 Coolify 대시보드와 웹훅이 HTTP 평문으로 인터넷에 노출된다. 22/80/443 방화벽 정책(P7 계획 §1)을 유지하려면 대안을 써야 하고, GitHub Actions는 IP가 유동적이라 Coolify API «Allowed IPs» 화이트리스트로도 막을 수 없다. 2026-12-22 사용자 결정(«수동 배포로 전환»). 데모 변경 빈도가 낮아 수동 Deploy의 감수 비용이 낮다.
+- **트레이드오프**: push 후 자동 반영이 아니라 사람이 Deploy를 눌러야 한다 — 깜빡하면 데모가 구 버전을 유지한다. GHCR latest 태그 갱신과 Coolify Deploy의 시차가 생길 수 있다. 웹훅 UUID·API 토큰을 GitHub Secrets에 보관할 필요가 없어 시크릿 표면적은 줄었다.
