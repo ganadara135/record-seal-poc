@@ -28,3 +28,6 @@ deployments/*
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# --- Local-only operations notes (contains server identifiers — never commit) ---
+OPERATIONS-LOCAL.md
