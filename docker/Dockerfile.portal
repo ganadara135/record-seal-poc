@@ -1,0 +1,57 @@
+# Record Seal — Portal 운영 이미지 (P7, compose.prod.yaml)
+# Vite 빌드 산출물(dist)을 정적 서빙한다 — 런타임에 vite dev 서버를 띄우지 않는다.
+#
+# 빌드 (로컬/CI): docker build -f docker/Dockerfile.portal -t record-seal-poc-portal:local .
+#   - CI(.github/workflows/ci.yml «images» 잡)가 GHCR에 push한다:
+#     ghcr.io/ganadara135/record-seal-poc-portal:sha-<short> / :latest
+#
+# same-origin 전략 (D-045·D-074): VITE_* 값은 빌드타임에 번들에 인라인된다.
+#   - VITE_RPC_URL=/rpc — 브라우저 RPC를 리버스 프록시(Coolify/Traefik)의 동일 origin
+#     경로로 보낸다. /rpc·/api·/health의 라우팅은 서버의 Coolify에서 설정한다(저장소 밖).
+#   - VITE_DEMO_MNEMONIC — Hardhat 공개 기본 mnemonic(실제 기밀 아님). 데모 지갑 모드는
+#     chainId 31337에서만 활성화된다(D-048). 실제 개인키는 어떤 경우에도 빌드 인자로 넘기지 않는다.
+
+# ---- 빌드 스테이지 ----
+FROM node:24-bookworm-slim AS build
+
+WORKDIR /app
+
+# 워크스페이스 매니페스트 복사 후 npm ci — 루트 lockfile 단일 관리(저장소 관례)
+COPY package.json package-lock.json ./
+COPY blockchain/package.json ./blockchain/
+COPY packages/sdk/package.json ./packages/sdk/
+COPY database/package.json ./database/
+COPY monitor/package.json ./monitor/
+COPY backend/package.json ./backend/
+COPY portal/package.json ./portal/
+RUN npm ci
+
+COPY portal ./portal
+
+# Vite는 VITE_* 환경 변수를 import.meta.env로 번들에 인라인한다 (src/chain.ts rpcUrl() 참조)
+ARG VITE_RPC_URL=/rpc
+ENV VITE_RPC_URL=${VITE_RPC_URL}
+ARG VITE_DEMO_MNEMONIC="test test test test test test test test test test test junk"
+ENV VITE_DEMO_MNEMONIC=${VITE_DEMO_MNEMONIC}
+
+RUN cd portal && npx vite build
+
+# ---- 런타임 스테이지 ----
+FROM node:24-bookworm-slim
+
+WORKDIR /app
+
+# 빌드 스테이지의 /app 전체(node_modules + portal/dist + vite.config.ts)를 복제한다.
+# vite preview는 vite.config.ts를 로드하므로 설정·플러그인 의존성이 런타임에도 필요하다.
+COPY --from=build /app /app
+
+# non-root 실행 (compose.prod.yaml portal 서비스의 user: node와 일치)
+USER node
+
+# WORKDIR을 portal로 — vite preview는 CWD의 vite.config.ts를 로드한다 (preview 정적 서빙·
+# allowedHosts 설정이 /app/portal/vite.config.ts에 있다).
+WORKDIR /app/portal
+
+# CMD: 정적 서빙 — 호스트 포트를 열지 않고(compose ports 없음) 리버스 프록시가
+# 컨테이너 네트워크의 5173으로 중계한다. allowedHosts는 vite.config.ts preview 설정 참조.
+CMD ["npx", "vite", "preview", "--host", "0.0.0.0", "--port", "5173"]

@@ -9,3 +9,6 @@ node_modules
 **/dist
 *.zip
 docs
+# 로컬 Ignition 배포 state는 이미지에 구워도 안 된다 — 운영 이미지는 부트 스크립트가
+# 기동 시 fresh 체인용 배포를 수행한다 (blockchain/scripts/boot-prod.ts).
+blockchain/ignition/deployments

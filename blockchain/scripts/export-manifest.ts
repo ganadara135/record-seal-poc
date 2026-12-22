@@ -8,7 +8,7 @@
 //   npx hardhat ignition deploy ignition/modules/RecordSeal.ts --network localhost
 //   node scripts/export-manifest.ts             # 기본 chain 31337
 //   node scripts/export-manifest.ts 11155111    # 인자로 chain ID 지정
-// 환경 변수: RS_CHAIN_ID (인자가 우선)
+// 환경 변수: RS_CHAIN_ID (인자가 우선), RS_MANIFEST_OUT (출력 경로 — P7 부트 스크립트/로컬 검증용)
 //
 // 입력:  blockchain/ignition/deployments/chain-<chainId>/deployed_addresses.json
 //        주의: HH3 Ignition 산출물은 상주 HTTP 네트워크(localhost 등)에만 생성된다.
@@ -16,6 +16,7 @@
 // 출력:  deployments/local.json (gitignore 대상 — deployments/*.example.json만 커밋)
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { encodeAbiParameters, getAddress, keccak256, parseAbiParameters } from "viem";
@@ -95,7 +96,13 @@ const manifest = {
   note: "Ignition 배포 산출물에서 생성. 온체인 상태가 진실 공급원이며 매니페스트는 로컬 참조용 인덱스다.",
 };
 
-const outPath = fileURLToPath(new URL("../../deployments/local.json", import.meta.url));
+// 출력 경로: RS_MANIFEST_OUT 환경 변수로 재지정할 수 있다 (P7 — compose.prod.yaml의 부트
+// 스크립트는 기본 경로 /app/deployments/local.json을 쓰고, 로컬 검증에서는 저장소의
+// deployments/local.json을 건드리지 않도록 임시 경로로 돌린다).
+const outPath =
+  process.env.RS_MANIFEST_OUT && process.env.RS_MANIFEST_OUT !== ""
+    ? resolve(process.env.RS_MANIFEST_OUT)
+    : fileURLToPath(new URL("../../deployments/local.json", import.meta.url));
 writeFileSync(outPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 
 console.log(`OK: 매니페스트 생성 — ${outPath}`);

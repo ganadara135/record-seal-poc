@@ -1,0 +1,166 @@
+# Record Seal — 운영 Compose (P7)
+#
+# 사용 (서버, Coolify): GHCR 이미지 pull 전용 — 서버에서 빌드하지 않는다.
+#   docker compose -f compose.prod.yaml up -d
+# 환경 변수 (서버 .env 또는 Coolify 환경변수 패널 — .env.example «P7» 참조):
+#   TAG (기본 latest), POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB
+# 이미지: ghcr.io/ganadara135/record-seal-poc-app (hardhat·monitor·backend 공유)
+#         ghcr.io/ganadara135/record-seal-poc-portal (portal 정적 서빙)
+# 빌드 파이프라인: .github/workflows/ci.yml «images» 잡 (main push → sha-<short>+latest push)
+#
+# «단일 파일·ports 없음·healthcheck 유지» 이유 — Coolify 제약 (docs/P7-DEPLOY-PLAN.md §3·§8):
+#   - 단일 파일: Coolify는 compose 파일을 오버라이드로 병합하지 않고 그대로 실행한다.
+#     dev(compose.dev.yaml)와 역할이 겹치지 않도록 운영 전용 정의는 이 파일 하나에 둔다.
+#   - ports 없음: 외부 노출은 Coolify 내장 리버스 프록시(Traefik)가 컨테이너 네트워크로 중계한다.
+#     원시 8545(RPC)·5432(DB)·3000(API)·5173(Portal)은 호스트에 열지 않는다 (D-074, 계획서 §9).
+#     도메인 라우팅(/, /api, /health, /rpc)은 Coolify UI에서 이 스택에 설정한다 (저장소 밖).
+#   - healthcheck 유지: Coolify의 배포 성공 판정·롤백이 healthcheck 결과에 의존한다 — 제거 금지.
+#
+# 인메모리 체인 (D-074): hardhat 서비스는 기동 시 컨트랙트 자동 배포 + 입금 재시드를 멱등
+# 수행한다 (blockchain/scripts/boot-prod.ts). 서버 재시작 = 데모 데이터 전부 소실 —
+# 구조적 한계이며 공개 자료에 명시한다 (PLAN §11).
+
+name: record-seal
+
+# DB 접속 문자열 — monitor/backend가 공유한다. 자격증명은 서버 env로 주입하며
+# 리포에 실제 값을 커밋하지 않는다 (.env.example «P7»). 비밀번호에 URL 특수문스가
+# 있으면 percent-encoding 한다.
+x-db-url: &db-url
+  postgres://${POSTGRES_USER:?POSTGRES_USER required (server env)}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required (server env)}@postgres:5432/${POSTGRES_DB:-record_seal}
+
+services:
+  hardhat:
+    # 데모 체인 — chainId 31337 인메모리 노드 (D-074). 기동 부트 스크립트가
+    # 노드 기동 → 배포(멱등) → 매니페스트 → 입금 시드 → 노드 포그라운드 유지를 수행한다.
+    image: ghcr.io/ganadara135/record-seal-poc-app:${TAG:-latest}
+    working_dir: /app/blockchain
+    command: node scripts/boot-prod.ts
+    # 컨테이너 내 SIGTERM 전달 (부트 스크립트가 자식 노드로 중계)
+    init: true
+    # non-root — 이미지는 빌드 단계부터 node 사용자 (docker/Dockerfile.app)
+    user: node
+    volumes:
+      # 배포 매니페스트 공유 — 부트 스크립트가 local.json을 쓰고 monitor의 register-vault가 읽는다
+      - deployments:/app/deployments
+    # read_only 미사용: 기동 시 Ignition 배포 state(blockchain/ignition/)와 매니페스트를 쓴다.
+    # 상태는 전부 인메모리이며 재기동 시 부트 스크립트가 복구한다 — 로컬 스택과 동일한 소실 특성.
+    healthcheck:
+      test: ["CMD", "node", "scripts/healthcheck-rpc.mjs"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+    # ports 없음: RPC는 리버스 프록시의 /rpc 동일 origin 경로로만 노출 (D-074)
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      # 자격증명은 서버 env 주입 — dev의 record_seal/record_seal과 다른 값을 사용한다 (계획서 §9)
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER required (server env)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required (server env)}
+      POSTGRES_DB: ${POSTGRES_DB:-record_seal}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # 호스트 포트 미노출 (계획서 §9 — dev와 동일 정책)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  monitor:
+    # 읽기 전용 이벤트 수집 루프 (계획서 §5.1) — app 이미지 재사용, working_dir/command만 오버라이드
+    image: ghcr.io/ganadara135/record-seal-poc-app:${TAG:-latest}
+    working_dir: /app/monitor
+    # 기동 순서: 1) DB 마이그레이션(idempotent) 2) vault 등록 — hardhat의 배포·매니페스트가
+    # 완료될 때까지 재시도 3) 감시 루프. 등록 실패 시 until 루프가 계속 재시도한다 (로그로 확인).
+    command:
+      - sh
+      - -c
+      - |
+        node ../database/migrate.ts \
+        && until node scripts/register-vault.ts; do sleep 2; done \
+        && node src/index.ts
+    user: node
+    read_only: true
+    # mode=1777 — tmpfs 기본 마운트는 root 소유라 node 사용자가 쓸 수 없다 (검증: EACCES)
+    tmpfs:
+      - /tmp:mode=1777
+    init: true
+    environment:
+      RS_RPC_URL: http://hardhat:8545
+      RS_CHAIN_ID: "31337"
+      DATABASE_URL: *db-url
+      RS_POLL_INTERVAL_MS: "1000"
+      # 인메모리 체인(D-074) — dev 스택과 동일한 이유: tx가 있을 때만 채굴하므로 확정 상한
+      # (head−confirmations)이면 마지막 블록이 영구히 «미확정»으로 보인다 (compose.dev.yaml
+      # monitor 주석 참조). 공개 데모 체인은 재기동 복구 대상이라 이 설정으로 둔다.
+      RS_CONFIRMATIONS: "0"
+    volumes:
+      - deployments:/app/deployments
+    depends_on:
+      postgres:
+        condition: service_healthy
+      hardhat:
+        condition: service_started
+    restart: unless-stopped
+    # 호스트 포트 미노출 — Monitor는 HTTP 서버가 아니다 (계획서 §9)
+
+  backend:
+    # 읽기 전용 Read API (계획서 §5.2/§5.3) — app 이미지 재사용
+    image: ghcr.io/ganadara135/record-seal-poc-app:${TAG:-latest}
+    working_dir: /app/backend
+    command: node src/index.ts
+    user: node
+    read_only: true
+    # mode=1777 — tmpfs 기본 마운트는 root 소유라 node 사용자가 쓸 수 없다 (검증: EACCES)
+    tmpfs:
+      - /tmp:mode=1777
+    init: true
+    environment:
+      API_PORT: "3000"
+      RS_RPC_URL: http://hardhat:8545
+      DATABASE_URL: *db-url
+      RS_RATE_LIMIT_PER_MIN: "120"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      hardhat:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      # node 이미지에 curl이 없다 — 이미지에 포함된 node로 /health/live를 점검한다 (D-040)
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/live').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+    # ports 없음: /api는 리버스 프록시가 이 스택의 backend:3000으로 중계한다
+
+  portal:
+    # 감사 포털 정적 서빙 (P5 포털의 운영판) — vite preview가 dist를 서빙한다.
+    # VITE_RPC_URL=/rpc·VITE_DEMO_MNEMONIC은 빌드타임 인라인 값 (docker/Dockerfile.portal).
+    # /rpc·/api·/health 라우팅은 Coolify 리버스 프록시에서 설정한다 (저장소 밖).
+    image: ghcr.io/ganadara135/record-seal-poc-portal:${TAG:-latest}
+    user: node
+    read_only: true
+    # mode=1777 — tmpfs 기본 마운트는 root 소유라 node 사용자가 쓸 수 없다 (검증: EACCES)
+    tmpfs:
+      - /tmp:mode=1777
+      # vite가 기동 시 vite.config.ts를 번들링하며 쓰는 임시 디렉터리 (EROFS/EACCES 방지)
+      - /app/node_modules/.vite-temp:mode=1777
+    init: true
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    # ports 없음: HTTPS는 Coolify의 Let's Encrypt TLS로 종단된다 (P7-DEPLOY-PLAN §3)
+
+volumes:
+  pgdata:
+  # 배포 매니페스트 공유 볼륨 — hardhat(쓰기) ↔ monitor(읽기). 매니페스트는 복구 가능한
+  # 인덱스일 뿐이며 온체인 상태가 진실 공급원이다 (D-020 관행 계승).
+  deployments:

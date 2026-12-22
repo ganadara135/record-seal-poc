@@ -10,6 +10,10 @@ import { defineConfig } from "vite";
 
 const apiTarget = process.env.RS_PROXY_TARGET ?? "http://127.0.0.1:3000";
 
+// Host 헤더 허용 목록 — compose 네트워크 내부 이름(portal)·로컬 접근·운영 리버스 프록시 origin
+// (demo.sas-security.site — P7, Coolify/Traefik이 portal로 중계. docs/P7-DEPLOY-PLAN.md §3).
+const allowedHosts = ["portal", "localhost", "demo.sas-security.site"];
+
 export default defineConfig({
   plugins: [react()],
   server: {
@@ -20,13 +24,19 @@ export default defineConfig({
     // Docker Desktop(Windows) bind mount는 파일 변경 이벤트가 신뢰적으로 전달되지 않을 수 있다
     // — HMR은 폴링으로 고정한다 (의사결정 D-046).
     watch: { usePolling: true, interval: 500 },
-    // Vite 7의 Host 헤더 검증 — compose 네트워크 내부 이름(portal)과 컨테이너별 자동
-    // 할당 호스트를 허용한다. 호스트 브라우저 접근(127.0.0.1:5173)은 기본 허용 목록에 포함된다.
-    allowedHosts: ["portal", "localhost"],
+    allowedHosts,
     proxy: {
       "/api": { target: apiTarget, changeOrigin: true },
       "/health": { target: apiTarget, changeOrigin: true },
     },
+  },
+  preview: {
+    // P7 운영 — vite preview가 빌드 산출물(dist)을 정적 서빙한다 (docker/Dockerfile.portal CMD).
+    // /api·/health·/rpc 라우팅은 리버스 프록시(Coolify)가 처리한다 — preview 프록시는 없다.
+    host: true,
+    port: 5173,
+    strictPort: true,
+    allowedHosts,
   },
   build: {
     outDir: "dist",
