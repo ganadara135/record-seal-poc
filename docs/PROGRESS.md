@@ -1384,3 +1384,11 @@ P7 전체를 서버에 실행했다. 공개 데모가 https://demo.sas-security.
 ### 잔여 (P8)
 
 - 공개 영상(사용자 제작), 사용자 직접 검증(재현 명령: P8-VERIFICATION.md §1.4), 라이선스 검토 후 공개 범위 확정.
+
+
+### incidents — 2026-12-22 OOM 사건과 Swap 완화
+
+- 12:21 UTC 재배포(컨테이너 T122143) 이후 12:36 UTC 커널 OOM이 hardhat 컨테이너 프로세스를 강제 종료. 같은 순간 시스템 정지로 Coolify 대시보드가 coolify-redis DNS 해석에 실패하며 PHP 오류 페이지를 노출.
+- Docker 재시작 정책으로 hardhat 자동 기동 → boot-prod 멱등 재배포·재시드로 복구. 데모 체인 초기화(blockNumber 0) — D-074 구조적 한계 재확인.
+- 완화: `/swapfile` 2GB 생성·활성화, `/etc/fstab` 영구 등록, `vm.swappiness=10`(RAM 우선, 압박 시에만 스왑). 부팅 유지 확인.
+- 사건 이후 전 엔드포인트 정상: / 200, /health/ready ready, /rpc eth_chainId=0x7a69.
