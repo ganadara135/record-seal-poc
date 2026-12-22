@@ -112,10 +112,24 @@ jobs:
     steps:
       # 시크릿 미설정 시 skip(실패 아님) — COOLIFY_WEBHOOK 등록은 서버 작업이다
       # (docs/P7-DEPLOY-PLAN.md §4.2: Coolify 웹훅 URL을 GitHub에 1개 등록).
+      # secrets는 step if에서 참조할 수 없으므로 env로 꺼내 output으로 판정한다.
+      - name: Resolve webhook presence
+        id: hook
+        env:
+          COOLIFY_WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
+        run: |
+          if [ -n "$COOLIFY_WEBHOOK" ]; then
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "set=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Trigger Coolify webhook
-        if: ${{ secrets.COOLIFY_WEBHOOK != '' }}
-        run: curl -fsS "${{ secrets.COOLIFY_WEBHOOK }}"
+        if: steps.hook.outputs.set == 'true'
+        env:
+          COOLIFY_WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
+        run: curl -fsS "$COOLIFY_WEBHOOK"
 
       - name: Skip note
-        if: ${{ secrets.COOLIFY_WEBHOOK == '' }}
+        if: steps.hook.outputs.set != 'true'
         run: echo "COOLIFY_WEBHOOK 시크릿 미설정 — 배포 트리거를 건너뛴다."
