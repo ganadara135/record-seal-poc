@@ -237,6 +237,8 @@ P6~P7에서 `nginx/`, `compose.prod.yaml`이 추가된다 (계획서 §7 트리 
 
 공개 데모: **https://demo.sas-security.site** — AWS Lightsail Sydney 2GB 위 Coolify v4.7.13이 **GHCR 이미지 pull 전용**으로 실행한다 (서버에서 빌드하지 않음). 데모 체인은 스택 내 Hardhat 노드(chainId 31337, 인메모리 — D-074)다. 라우팅: `/`→portal, `/api`·`/health`→backend, `/rpc`→hardhat (Coolify 경로 기반, TLS 자동 — D-075).
 
+포털 페이지 뷰 통계는 **Cloudflare Web Analytics**(비쿠키·익명 집계, `portal/index.html`의 beacon 스크립트)로 수집한다 — 방문자 수 확인 목적이며 개인 식별이나 쿠키 배너 대상(쿠키 미사용)이 아니다.
+
 ```powershell
 # 배포 절차 (수동 — D-076): main push로 GHCR 이미지가 갱신된 뒤
 # Coolify UI(SSH 터널 localhost:8000 경유)에서 앱 «Deploy» 클릭.

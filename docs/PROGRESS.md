@@ -1392,3 +1392,6 @@ P7 전체를 서버에 실행했다. 공개 데모가 https://demo.sas-security.
 - Docker 재시작 정책으로 hardhat 자동 기동 → boot-prod 멱등 재배포·재시드로 복구. 데모 체인 초기화(blockNumber 0) — D-074 구조적 한계 재확인.
 - 완화: `/swapfile` 2GB 생성·활성화, `/etc/fstab` 영구 등록, `vm.swappiness=10`(RAM 우선, 압박 시에만 스왑). 부팅 유지 확인.
 - 사건 이후 전 엔드포인트 정상: / 200, /health/ready ready, /rpc eth_chainId=0x7a69.
+
+- 후속 1: 인스턴스 Lightsail 콘솔 강제 재시작(사용자 수행)으로 복구 — SSH·웹 모두 무응답 상태였고 Swap은 부팅 후 유지 확인됨(swap 사용 184MB, 정상 작동).
+- 후속 2 (결함 발견): 체인 리셋 후 Monitor 크래시 루프 — postgres의 indexer_checkpoints가 이전 체인의 last_block=16을 보유하는데 인메모리 체인이 재기동으로 리셋(head < 16)되어 «Block 16 could not be found» 치명 오류로 재시작 루프. 체인 ID가 같은 채 블록이 사라지는 사례는 M01 테스트 범위 밖. 운영 복구: checkpoints 행 DELETE + events/projection/outbox/delivery TRUNCATE(D-074 «재시작=데모 데이터 소실» 정합) 후 Monitor 재기동 — 블록 0부터 정상 스캔. **후속 과제: Monitor가 checkpoint > chain head일 때 체인 리셋으로 판정하고 되돌아가도록 보강 필요.**

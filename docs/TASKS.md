@@ -111,6 +111,7 @@
 - [x] 별도 Monitor/RPC 위치 실증 (M04) — 사용자 PC Docker의 외부 Monitor(자체 DB) + 감사 CLI로 공개 데모의 backend·portal 중지 상태에서 조회·거부·실행 검증 (2026-12-22, 상세: P8-VERIFICATION.md §1)
 - [x] 복구·성능·보안 검토 — 성능 실측(인덱싱 반영 ~2–8초, 중복 0건)·전 단계 인수 기준 결과표·제한 사항 정리 (2026-12-22, P8-VERIFICATION.md §2–§4)
 - [ ] 공개 자료 (영상, 테스트 결과표, 제한 사항) — 결과표·제한 사항은 P8-VERIFICATION.md 작성 완료. 잔여: 공개 영상(사용자 제작), 사용자 직접 검증, 라이선스 검토 후 공개 범위 확정
+- [ ] 후속: Monitor 체인 리셋 대응 보강 — checkpoint가 chain head보다 ahead면 «체인 리셋»으로 판정하고 되돌아가야 함 (2026-12-22 OOM 사건 중 크래시 루프 실측, 상세: PROGRESS «incidents»)
 
 ---
 
