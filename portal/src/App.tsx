@@ -125,6 +125,9 @@ function Shell({ route }: { route: Route }) {
           <NavLink href="#/audit" label="Audit" active={route.name === "audit"} />
           <NavLink href="#/demo" label="Demo" active={route.name === "demo"} />
           <NavLink href="#/flow" label="Flow" active={route.name === "flow"} />
+          <a href="https://sas-security.site/" target="_blank" rel="noopener noreferrer">
+            Record Seal
+          </a>
         </nav>
         <div className="header-right">
           <NetworkPill />
