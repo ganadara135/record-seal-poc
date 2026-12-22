@@ -1360,3 +1360,27 @@ P7 전체를 서버에 실행했다. 공개 데모가 https://demo.sas-security.
 - Coolify «Managed by Coolify» 모드에서 build 단계가 compose 인터폴션을 다시 시도하는 특이 동작 — compose.prod.yaml 수정 시 배포 실패 가능(환경변수 저장 선행).
 - 웹훅 자동화가 필요해지면 D-076의 대안(전용 HTTPS 도메인 + 리버스 프록시, 또는 CI SSH 배포) 재논의.
 - 재시작 시 데모 데이터 소실 고지는 공개 자료(P8)에 반영.
+
+---
+
+## P8 — 독립성 실증(M04)·성능 실측 (2026-12-22)
+
+### M04 — API/웹 중단 시 독립성 (실측, 상세: docs/P8-VERIFICATION.md §1)
+
+- 외부 Monitor 스택을 사용자 PC Docker에 별도 구성(자체 postgres + monitor, RS_RPC_URL=https://demo.sas-security.site/rpc) — 운영 스택과 완전 분리.
+- 서버에서 backend·portal 컨테이너 중지(/, /api, /health → 503) 상태에서:
+  - 감사 CLI(demo-scenario.ts)로 공개 /rpc 경유 조회·요청·거부 수행 — A(ACK), B(거부), C(요청+ACK) 생성.
+  - C 실행 성공(VaultTransferExecuted, 블록 13) + B 실행 revert(거부 영구 불가, 최종 상태 Vetoed=2).
+  - 외부 Monitor가 중단 중 전 이벤트 자체 DB 적재(VaultBound 1 + RequestCreated 3 + Acknowledged 2 + Vetoed 1 + Consumed 1 + TransferExecuted 1), outbox failed 0.
+  - verify-requests.ts projection↔온체인 대조 3건 전수 PASS.
+- backend·portal 재기동 후 / 200, /health/ready ready, 운영 Monitor catch-up(lag 0) 복구 확인.
+- 결론: 거부권·조회는 웹/API 가동에 의존하지 않는다. «서버 전체 장애» independence는 후속(§10.1) 범위.
+
+### 발견·기록
+
+- 인메모리 체인 시계는 채굴 연동 — wall-clock sleep만으로 검토시간 미경과. 더미 tx로 시계 진행 후 실행 완료(D-074 구조적 특성, 공개 제한 사항에 포함).
+- 성능 실측: 이벤트→인덱싱 반영 ~2–8초(목표 30초), 중복 인덱싱 0건, 재시작 복구 기존 검증(P4/P7).
+
+### 잔여 (P8)
+
+- 공개 영상(사용자 제작), 사용자 직접 검증(재현 명령: P8-VERIFICATION.md §1.4), 라이선스 검토 후 공개 범위 확정.
